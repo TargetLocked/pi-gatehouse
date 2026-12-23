@@ -17,7 +17,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { PromptAnswer, PromptRequest, RuleOffer } from "./approval/queue";
 import type { AuditLog, CallRecord, ReviewRecord, RuleRecord, SandboxBlock } from "./audit/log";
 import { brief } from "./audit/redact";
-import { type CallShape, describeTarget, readCall } from "./call";
+import { type CallShape, describeTarget, readCall, resolveToolPath } from "./call";
 import { type LoadedConfig, saveRule } from "./config";
 import { protectedPaths } from "./protect";
 import { CircuitBreaker } from "./reviewer/breaker";
@@ -25,12 +25,13 @@ import type { PlannedAction, SandboxView } from "./reviewer/prompt";
 import type { ModelRegistryLike, Reviewer, ReviewResult } from "./reviewer/review";
 import { collectTranscript } from "./reviewer/transcript";
 import { formatHost, type HostTarget } from "./rules/hosts";
-import { describeRule, Policy } from "./rules/policy";
+import { actionOf, describeRule, Policy } from "./rules/policy";
 import { explainBlocks, findBlocks, HOST_REASON, isRelevant } from "./sandbox/blocks";
 import type { HostVerdict, WrappedCommand } from "./sandbox/host";
 import { type FilesystemPolicy, findGitFolders, gitCodePaths, translatePolicy } from "./sandbox/policy";
+import { filterFind, filterGrep } from "./search";
 import type { Role, SharedState } from "./shared";
-import { type Action, type DecisionSource, type Rule, strictest } from "./types";
+import { type Action, type DecisionSource, isStricter, type Rule, strictest } from "./types";
 
 export interface GateOptions {
   ctx: ExtensionContext;
@@ -63,6 +64,7 @@ interface Call {
   results: string[];
   /** For a script: verdicts by identical call. */
   verdicts: Map<string, Promise<Verdict>>;
+  ended?: boolean;
 }
 
 /** One thing that had a say, with the rule behind it if there was one. */
@@ -384,9 +386,16 @@ export class Gate {
     return this.options.shared.sandbox.wrap(command, fs, { signal, shell });
   }
 
-  /** How the bash tool must run a call. Anything the hook did not decide runs sandboxed or not at all. */
-  runMode(callId: string): "sandboxed" | "direct" {
-    return this.calls.get(callId)?.run ?? "sandboxed";
+  /** How the bash tool must run a call. Anything the hook did not decide runs sandboxed. */
+  runMode(callId: string, command: string): "sandboxed" | "direct" {
+    const call = this.calls.get(callId);
+    if (call?.run !== "direct") return "sandboxed";
+    if (call.input.command !== command) {
+      throw new Error(
+        "[gatehouse] Another extension changed this command after it was approved to run without the sandbox, so it did not run.",
+      );
+    }
+    return "direct";
   }
 
   decideHost(target: HostTarget): HostVerdict {
@@ -626,18 +635,126 @@ export class Gate {
     return this.reportBlocks(callId, call.shape.shell.command, { output, failed, violations: command.violations(), fs });
   }
 
-  isDirectorySearch(callId: string): CallShape["paths"] | undefined {
-    return this.calls.get(callId)?.shape.paths;
+  /** Take out of a search result what the call itself was not cleared to read. */
+  filterSearch(callId: string, text: string): string {
+    const call = this.calls.get(callId);
+    const root = call?.shape.paths[0]?.path;
+    if (!call || !root || this.options.shared.mode === "off") return text;
+    const actionFor = (path: string) => actionOf(this.policy.path("read", path).rule);
+    if (call.tool === "grep") {
+      const cleared = actionFor(root);
+      return filterGrep(text, root, (path) => isStricter(actionFor(path), cleared));
+    }
+    return filterFind(text, root, (path) => actionFor(path) === "deny");
   }
 
   endCall(callId: string): void {
-    this.options.shared.queue.cancelGroup(callId, "the script ended before you answered");
-    this.calls.get(callId)?.wrapped?.command.release();
-    this.calls.delete(callId);
+    const call = this.calls.get(callId);
+    if (!call) return;
+    call.ended = true;
+    call.wrapped?.command.release();
+    // A script is over when it returns. Other tools may keep calls going in the background.
+    if (call.tool === "codemode") {
+      this.options.shared.queue.cancelGroup(callId, "the script ended before you answered");
+    }
+    this.forget(call);
+  }
+
+  /** Drop a finished call, unless calls it made still need it. */
+  private forget(call: Call): void {
+    if (!call.ended || [...this.calls.values()].some(({ parent }) => parent === call.id)) return;
+    this.calls.delete(call.id);
+    const parent = call.parent === undefined ? undefined : this.calls.get(call.parent);
+    if (parent) this.forget(parent);
   }
 
   endAll(): void {
-    for (const id of [...this.calls.keys()]) this.endCall(id);
+    for (const call of this.calls.values()) call.wrapped?.command.release();
+    this.calls.clear();
+  }
+
+  hasRule(offer: RuleOffer, action: Action): boolean {
+    return [...this.config.rules, ...this.options.shared.sessionRules].some(
+      (rule) => rule.surface === offer.surface && rule.pattern === offer.pattern && rule.action === action,
+    );
+  }
+
+  get files(): { global: string; project: string } {
+    return { global: this.loaded.globalFile, project: this.loaded.projectFile };
+  }
+
+  /** What is wrong with the config, in words. */
+  get issues(): string[] {
+    return [...this.loaded.issues, ...this.policy.issues, ...this.sandboxIssues()];
+  }
+
+  private sandboxIssues(): string[] {
+    return this.config.sandbox.enabled ? this.filesystem().errors.map((error) => `the sandbox cannot apply ${error}`) : [];
+  }
+
+  async sandboxState(): Promise<string> {
+    const { sandbox } = this.config;
+    if (!sandbox.enabled) return "turned off";
+    if (!this.options.ownsBash()) return "not used, because another extension replaced the bash tool";
+    const status = await this.options.shared.sandbox.start(sandbox.runtime);
+    if (status.state === "unavailable") return `unavailable: ${status.reason}`;
+    const { errors, notes } = this.filesystem();
+    if (errors.length) return `not used, because it cannot apply ${errors.join("; ")}`;
+    return ["on", ...notes.map((note) => `  note: ${note}`)].join("\n");
+  }
+
+  async selfTest(signal?: AbortSignal): Promise<{ reviewer?: ReviewResult; sandbox: string }> {
+    const { ctx, reviewer, sessionId, onUsage } = this.options;
+    const [review, sandbox] = await Promise.all([
+      this.config.reviewer.enabled
+        ? reviewer.review({
+            config: this.config.reviewer,
+            action: { tool: { name: "bash" }, arguments: { command: "git status" }, cwd: ctx.cwd },
+            context: { transcript: collectTranscript([]) },
+            registry: ctx.modelRegistry as unknown as ModelRegistryLike,
+            sessionModel: ctx.model,
+            sessionId,
+            signal,
+            onUsage,
+          })
+        : undefined,
+      this.sandboxState(),
+    ]);
+    return { reviewer: review, sandbox };
+  }
+
+  /** What the agent should know up front, so it doesn't run into the limits one by one. */
+  describeLimits(): string {
+    const { sandbox } = this.config;
+    const lines = [
+      "The gatehouse extension checks every tool call against the user's rules, and an automatic reviewer or the user decides the rest. A denial is final: don't retry the same thing another way.",
+    ];
+    if (sandbox.enabled && this.options.ownsBash() && this.options.shared.mode !== "off") {
+      const fs = this.filesystem();
+      const hosts = this.policy.allowedHosts();
+      lines.push(
+        "bash commands run in a sandbox:",
+        `- They can write only to ${fs.writable.join(", ")} and $TMPDIR.`,
+        `- They can reach ${hosts.length ? `only these hosts: ${hosts.join(", ")}` : "no network hosts"}.`,
+        ...(fs.unreadable.length ? [`- They cannot read ${fs.unreadable.map((p) => p.replace(/ \(\w+\)$/, "")).join(", ")}.`] : []),
+        "- When the task needs more, tell the user which host or path and why. They can allow it with /gatehouse allow.",
+        ...(sandbox.unsandboxed === "deny"
+          ? []
+          : ["- Only for a command that cannot work in any sandbox, set unsandboxed: true with a justification. The user usually has to approve it."]),
+      );
+    }
+    return lines.join("\n");
+  }
+
+  /** Why a rule cannot be added, or would change nothing. */
+  checkRule(offer: RuleOffer): string | undefined {
+    const rule: Rule = { ...offer, action: "allow", origin: "session" };
+    const issue = new Policy({ ...this.policy.context, rules: [rule] }).issues[0];
+    if (issue) return issue;
+    if (offer.surface === "write" && this.policy.isProtected(resolveToolPath(offer.pattern, this.options.ctx.cwd))) {
+      return "Pi's and gatehouse's own files stay closed to the agent, whatever the rules say";
+    }
+    return undefined;
   }
 
   /** Let the last denied call through once. */

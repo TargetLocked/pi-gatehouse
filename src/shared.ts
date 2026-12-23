@@ -46,8 +46,10 @@ export class SharedState {
   sessionRules: Rule[] = [];
   approvals: OneTimeApproval[] = [];
   mode: Mode = "normal";
+  readonly startedByAgent: boolean;
 
-  constructor(sandbox?: SandboxRunner) {
+  constructor(sandbox?: SandboxRunner, env: NodeJS.ProcessEnv = process.env) {
+    this.startedByAgent = env[PARENT_ENV] !== undefined;
     this.queue = new ApprovalQueue(() => this.main?.presenter());
     this.sandbox = sandbox ?? new SandboxHost((target) => this.decideHost(target));
   }
@@ -70,26 +72,56 @@ export class SharedState {
     return { allow: true };
   }
 
-  roleOf(hasUI: boolean, env: NodeJS.ProcessEnv = process.env): Role {
-    // Someone at a screen is a person, whatever started the process.
-    if (hasUI) return "main";
-    if (this.sessions.size > 0) return "child";
-    const parent = env[PARENT_ENV];
-    return parent !== undefined && parent !== String(process.pid) ? "detached" : "main";
+  /**
+   * Subagents that share your screen are still subagents: what they are told
+   * comes from an agent. So whoever starts while you have a session is a child.
+   */
+  roleOf(mode: string): Role {
+    if (this.main) return "child";
+    if (mode === "tui") return "main";
+    return this.startedByAgent ? "detached" : "main";
   }
 
-  /** Forget what was meant for one conversation. */
-  forgetSession(): void {
-    this.sessionRules = [];
-    this.approvals = [];
-    this.mode = "normal";
+  /**
+   * End your session. After a `/reload` the rules and approvals you gave still
+   * count, but the code may be newer, so the next session starts with new objects.
+   */
+  async close(reason: string): Promise<void> {
+    this.queue.cancelAll("the session ended");
+    if (reason !== "reload") {
+      this.sessionRules = [];
+      this.approvals = [];
+      this.mode = "normal";
+    }
+    if (this.sessions.size > 0) return; // Subagents still use this one.
+    const holder = globalThis as Holder;
+    if (holder[KEY] === this) {
+      const { sessionRules, approvals, mode, startedByAgent } = this;
+      holder[KEY] = undefined;
+      holder[KEPT] = { sessionRules, approvals, mode, startedByAgent };
+    }
+    await this.sandbox.stop();
   }
 }
 
+type Kept = Pick<SharedState, "sessionRules" | "approvals" | "mode"> & { startedByAgent: boolean };
+
 const KEY = Symbol.for("pi-gatehouse.shared.v1");
+const KEPT = Symbol.for("pi-gatehouse.kept.v1");
+type Holder = { [KEY]?: SharedState; [KEPT]?: Kept };
 
 export function sharedState(): SharedState {
-  const holder = globalThis as { [KEY]?: SharedState };
-  holder[KEY] ??= new SharedState();
-  return holder[KEY];
+  const holder = globalThis as Holder;
+  if (!holder[KEY]) {
+    const kept = holder[KEPT];
+    const state = new SharedState(undefined, kept && !kept.startedByAgent ? {} : process.env);
+    process.env[PARENT_ENV] = String(process.pid);
+    if (kept) {
+      state.sessionRules = kept.sessionRules;
+      state.approvals = kept.approvals;
+      state.mode = kept.mode;
+    }
+    holder[KEY] = state;
+  }
+  return holder[KEY] as SharedState;
 }
