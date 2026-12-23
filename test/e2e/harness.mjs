@@ -121,7 +121,7 @@ export function createWorkspace(model, { config = {}, projectRules, files = {}, 
       },
     },
   });
-  write(join(agentDir, "settings.json"), { quietStartup: true, ...settings });
+  write(join(agentDir, "settings.json"), { quietStartup: true, packages: [ROOT], ...settings });
   write(join(agentDir, "extensions/pi-gatehouse/config.json"), {
     ...config,
     reviewer: { model: "fake/reviewer", timeoutMs: 10_000, ...config.reviewer },
@@ -145,7 +145,7 @@ export function createWorkspace(model, { config = {}, projectRules, files = {}, 
 }
 
 export function piArguments(extensions = []) {
-  return ["--model", "fake/agent", "-e", ROOT, ...extensions.flatMap((path) => ["-e", path])];
+  return ["--model", "fake/agent", ...extensions.flatMap((path) => ["-e", path])];
 }
 
 /** Run `pi --print` with the calls as the prompt. Resolves with the tool results in order. */

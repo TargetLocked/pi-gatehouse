@@ -93,7 +93,7 @@ export class SharedState {
       this.approvals = [];
       this.mode = "normal";
     }
-    if (this.sessions.size > 0) return; // Subagents still use this one.
+    if (reason !== "quit" && this.sessions.size > 0) return; // Subagents still use this one.
     const holder = globalThis as Holder;
     if (holder[KEY] === this) {
       const { sessionRules, approvals, mode, startedByAgent } = this;

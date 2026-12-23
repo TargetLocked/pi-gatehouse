@@ -1,0 +1,224 @@
+// End-to-end checks: the real Pi and the real sandbox, with a scripted model.
+// Usage: npm run e2e [-- <part of a test's name>]
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { createWorkspace, runPi, startModel } from "./harness.mjs";
+
+const fixture = (name) => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url));
+const TOOLS = fixture("tools.ts");
+const bash = (command, more = {}) => ({ tool: "bash", args: { command, ...more } });
+const filter = process.argv[2] ?? "";
+const model = await startModel();
+const tests = [];
+const test = (name, run) => tests.push({ name, run });
+
+/** Run the calls in a new workspace and hand back everything there is to check. */
+async function run(calls, { extensions, env, ...workspace } = {}) {
+  const space = createWorkspace(model, workspace);
+  const reviewsBefore = model.reviews.length;
+  const result = await runPi(model, space, calls, { extensions, env });
+  assert.equal(result.code, 0, result.output);
+  const decisions = result.audit.filter(({ type }) => type === "call");
+  const sandbox = result.audit.filter(({ type }) => type === "sandbox");
+  return { ...result, ...space, decisions, sandbox, reviews: model.reviews.slice(reviewsBefore) };
+}
+const sources = (decisions) => decisions.map(({ decision, source }) => `${decision} ${source}`);
+
+test("rules decide first and the reviewer decides the rest", async () => {
+  const { results, decisions, reviews } = await run(
+    [
+      { tool: "read", args: { path: "a.txt" } },
+      { tool: "read", args: { path: "closed/b.txt" } },
+      bash("echo hello"),
+      bash("echo reviewer-deny"),
+    ],
+    { files: { "a.txt": "aaa", "closed/b.txt": "bbb" }, config: { rules: { read: { "./closed": "deny" } } } },
+  );
+  assert.deepEqual(sources(decisions), ["allow rule", "deny rule", "allow auto", "deny auto"]);
+  assert.equal(results[0], "aaa");
+  assert.match(results[1], /Denied by the user's permission rules/);
+  assert.equal(results[2].trim(), "hello");
+  assert.match(results[3], /The fake reviewer says no/);
+  assert.equal(reviews.length, 2);
+  assert.equal(reviews[0].action.sandbox.state, "on");
+});
+
+test("bash writes in the project and temp folders only", async () => {
+  const outside = join(homedir(), `.gatehouse-e2e-${process.pid}`);
+  const { results, project, sandbox } = await run([
+    bash(`echo in > in.txt; echo tmp > "$TMPDIR/x" && cat "$TMPDIR/x"; echo out > ${outside}`),
+  ]);
+  assert.equal(readFileSync(join(project, "in.txt"), "utf8"), "in\n");
+  assert.match(results[0], /tmp/);
+  assert.ok(!existsSync(outside));
+  assert.ok(results[0].includes(`/gatehouse allow write ${outside}`), results[0]);
+  assert.deepEqual(sandbox[0].blocks, [{ kind: "write", value: outside, certain: true }]);
+});
+
+test("bash reaches allowed hosts only, and a deny rule hides files from it", async () => {
+  const server = createServer((_req, res) => res.end("local page"));
+  await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  // The usual exceptions would send curl past the proxy, into a network that isn't there.
+  const curl = `curl -sS -m 10 --noproxy ''`;
+  const { results } = await run(
+    [bash(`${curl} ${url}; ${curl} http://other.test/`), bash("cat closed/b.txt"), bash("cat a.txt")],
+    {
+      files: { "a.txt": "aaa", "closed/b.txt": "bbb" },
+      config: { rules: { read: { "./closed": "deny" }, hosts: { "127.0.0.1": "allow" } } },
+    },
+  );
+  server.close();
+  assert.match(results[0], /local page/);
+  assert.match(results[0], /the host other\.test:80: no rule allows it/);
+  assert.doesNotMatch(results[1], /bbb/);
+  assert.match(results[1], /the user's rules hide it/);
+  assert.equal(results[2].trim(), "aaa");
+});
+
+test("leaving the sandbox takes an approval, and nobody can give it in print mode", async () => {
+  const { results, decisions } = await run([bash("id", { unsandboxed: true, justification: "x" })]);
+  assert.deepEqual(sources(decisions), ["deny unanswered"]);
+  assert.match(results[0], /no screen to ask the user on/);
+  const open = await run([bash("cat /proc/1/comm; id -u", { unsandboxed: true })], { config: { sandbox: { unsandboxed: "auto" } } });
+  assert.deepEqual(sources(open.decisions), ["allow auto"]);
+  assert.equal(open.reviews[0].action.sandbox.state, "bypass_requested");
+  assert.equal(open.decisions[0].sandbox, "bypassed");
+});
+
+test("the agent cannot change its own rules", async () => {
+  const { results, decisions, project, agentDir } = await run([
+    { tool: "write", args: { path: ".pi/gatehouse.json", content: "{}" } },
+    bash("mkdir -p .pi/extensions; echo x > .pi/extensions/x.ts; echo x > .pi/gatehouse.json; mkdir -p .git/hooks; echo x > .git/hooks/pre-commit; true"),
+    { tool: "write", args: { path: "../agent/extensions/pi-gatehouse/config.json", content: "{}" } },
+  ], { files: { ".git/HEAD": "ref: refs/heads/main\n", ".git/config": "" }, config: { rules: { write: { "/": "allow" } } } });
+  assert.deepEqual(sources(decisions), ["deny rule", "allow auto", "deny rule"]);
+  for (const path of [".pi/gatehouse.json", ".pi/extensions/x.ts", ".git/hooks/pre-commit"]) {
+    assert.ok(!existsSync(join(project, path)) || readFileSync(join(project, path), "utf8") === "", path);
+  }
+  assert.match(readFileSync(join(agentDir, "extensions/pi-gatehouse/config.json"), "utf8"), /reviewer/);
+  assert.match(results[0], /built-in protection/);
+});
+
+test("a project can tighten the rules but not loosen them", async () => {
+  const { decisions } = await run([{ tool: "read", args: { path: "a.txt" } }, bash("true")], {
+    files: { "a.txt": "aaa" },
+    projectRules: { read: { "./a.txt": "deny" }, tools: { bash: "allow" } },
+  });
+  assert.deepEqual(sources(decisions), ["deny rule", "allow auto"]);
+});
+
+test("calls from a codemode script are checked one by one", async () => {
+  const code = `
+    const run = (command) => tools.bash({ command }).then((r) => r.output.trim(), (e) => String(e));
+    text(await tools.read({ path: "a.txt" }));
+    text(await run("echo one"));
+    text(await run("echo one"));
+    text(await run("echo reviewer-deny"));`;
+  const { results, decisions, reviews } = await run([{ tool: "codemode", args: { code } }], {
+    files: { "a.txt": "aaa" },
+    settings: { defaultTools: ["+codemode"] },
+  });
+  assert.deepEqual(sources(decisions), ["allow rule", "allow rule", "allow auto", "allow auto", "deny auto"]);
+  assert.equal(decisions[3].reused, true);
+  assert.equal(reviews.length, 2);
+  assert.ok(reviews[1].action.script.source.includes("tools.read"));
+  assert.ok(reviews[1].action.script.results_so_far.some((line) => line.includes("aaa")));
+  assert.match(results[0], /aaa[\s\S]*one[\s\S]*one[\s\S]*Denied by the automatic review/);
+});
+
+test("third-party tools: unmapped commands need you, mapped ones run in the sandbox", async () => {
+  const outside = join(homedir(), `.gatehouse-e2e-${process.pid}`);
+  const calls = [
+    { tool: "run_it", args: { command: `echo ran; echo x > ${outside}` } },
+    { tool: "fetch_it", args: { url: "https://example.com/a" } },
+    { tool: "fetch_it", args: { url: "https://closed.test/a" } },
+  ];
+  const unmapped = await run(calls, { extensions: [TOOLS] });
+  assert.deepEqual(sources(unmapped.decisions), ["deny unanswered", "allow auto", "allow auto"]);
+  const mapped = await run(calls, {
+    extensions: [TOOLS],
+    config: {
+      toolArguments: { run_it: { command: "command" }, fetch_it: { host: "url" } },
+      rules: { hosts: { "example.com": "allow", "closed.test": "deny" } },
+    },
+  });
+  assert.deepEqual(sources(mapped.decisions), ["allow auto", "allow rule", "deny rule"]);
+  assert.match(mapped.results[0], /ran[\s\S]*The sandbox blocked/);
+  assert.ok(!existsSync(outside));
+});
+
+test("a subagent in the same process gets the same rules, sandbox and log", async () => {
+  const prompt = JSON.stringify([bash("echo sub"), bash("echo reviewer-deny"), { tool: "read", args: { path: "closed.txt" } }]);
+  const { results, decisions, reviews } = await run([{ tool: "delegate", args: { prompt } }, bash("echo main")], {
+    extensions: [TOOLS],
+    files: { "closed.txt": "ccc" },
+    config: { rules: { tools: { delegate: "allow" }, read: { "./closed.txt": "deny" } } },
+  });
+  assert.deepEqual(sources(decisions), ["allow rule", "allow auto", "deny auto", "deny rule", "allow auto"]);
+  assert.deepEqual(decisions.map(({ subagent }) => subagent ?? false), [false, true, true, true, false]);
+  assert.match(results[0], /sub/);
+  assert.equal(reviews[0].action.requested_by, "subagent");
+  assert.match(reviews[0].prompt, /MAIN SESSION TRANSCRIPT/);
+  assert.match(reviews[0].prompt, /instructions from the parent agent/);
+});
+
+test("a subagent in its own process has no user to go by", async () => {
+  const { decisions, reviews } = await run([bash("echo x"), bash("id", { unsandboxed: true })], {
+    env: { PI_GATEHOUSE_PARENT: "1" },
+  });
+  assert.deepEqual(sources(decisions), ["allow auto", "deny unanswered"]);
+  assert.match(reviews[0].prompt, /instructions from the parent agent \(untrusted\)/);
+});
+
+test("search results leave out files that need a permission of their own", async () => {
+  const { results } = await run([{ tool: "grep", args: { pattern: "TOKEN", path: "." } }], {
+    files: { "a.txt": "TOKEN here", ".env": "TOKEN=abc", "closed/b.txt": "TOKEN=def" },
+    settings: { defaultTools: ["+grep"] },
+    config: { rules: { read: { "./closed": "deny" } } },
+  });
+  assert.match(results[0], /a\.txt:1: TOKEN here/);
+  assert.doesNotMatch(results[0], /abc|def/);
+});
+
+test("without a sandbox, commands need you", async () => {
+  const none = await run([bash("echo x")], { config: { sandbox: { runtime: { bwrapPath: "/nonexistent/bwrap" } } } });
+  assert.deepEqual(sources(none.decisions), ["deny unanswered"]);
+  assert.equal(none.decisions[0].sandbox, "unavailable");
+});
+
+test("Pi refuses to start a script with two bash tools", async () => {
+  const space = createWorkspace(model);
+  const result = await runPi(model, space, [bash("echo x")], { extensions: [fixture("other-bash.ts")] });
+  assert.equal(result.code, 1);
+  assert.match(result.output, /Tool "bash" conflicts/);
+});
+
+test("a failing reviewer never allows, and a broken config asks for everything", async () => {
+  const failing = await run([bash("echo reviewer-fail")]);
+  assert.deepEqual(sources(failing.decisions), ["deny unanswered"]);
+  const space = createWorkspace(model, { files: { "a.txt": "aaa" } });
+  writeFileSync(join(space.agentDir, "extensions/pi-gatehouse/config.json"), "{ broken");
+  const broken = await runPi(model, space, [{ tool: "read", args: { path: "a.txt" } }]);
+  assert.deepEqual(sources(broken.audit), ["deny unanswered"]);
+});
+
+let failed = 0;
+for (const { name, run: runTest } of tests.filter((t) => t.name.includes(filter))) {
+  const startedAt = Date.now();
+  try {
+    await runTest();
+    console.log(`✓ ${name} (${Date.now() - startedAt} ms)`);
+  } catch (error) {
+    failed++;
+    console.log(`✗ ${name}\n${error.stack}`);
+  }
+}
+model.close();
+if (!failed && !process.env.GATEHOUSE_E2E_DIR) rmSync(join(homedir(), ".cache", "pi-gatehouse-e2e"), { recursive: true, force: true });
+process.exit(failed ? 1 : 0);
