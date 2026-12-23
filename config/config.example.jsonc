@@ -1,0 +1,66 @@
+// Copy to ~/.pi/agent/extensions/pi-gatehouse/config.json and keep what you need.
+// Everything here is optional.
+{
+  "rules": {
+    // allow: runs. deny: never runs. ask: you decide, with the reviewer's advice.
+    // auto, or no rule at all: the reviewer decides alone.
+    "tools": {
+      // "bash": "ask",
+      // "mcp__github__*": "ask"
+    },
+    // Paths cover everything beneath them. "./" is the project, "~" your home.
+    // bash cannot read what is `ask` or `deny` here.
+    "read": {
+      "~/.ssh": "deny",
+      "~/.gnupg": "deny",
+      "~/.aws": "deny",
+      "~/.azure": "deny",
+      "~/.config/gcloud": "deny",
+      "~/.config/gh": "deny",
+      "~/.kube": "deny",
+      "~/.docker/config.json": "deny",
+      "~/.netrc": "deny",
+      "~/.git-credentials": "deny",
+      "~/.npmrc": "ask"
+    },
+    // bash can write in the project, in temp folders, and where a rule allows it.
+    "write": {
+      // The slash at the end marks a folder, which is created when missing.
+      "~/.npm/": "allow",
+      "~/.cache/pip/": "allow",
+      "~/.cache/uv/": "allow"
+    },
+    // bash can reach no host without an allow rule. A host you open can also
+    // receive data, so keep the list short.
+    "hosts": {
+      "registry.npmjs.org": "allow",
+      "pypi.org": "allow",
+      "files.pythonhosted.org": "allow",
+      "github.com": "allow",
+      "*.githubusercontent.com": "allow"
+    }
+  },
+
+  "reviewer": {
+    "enabled": true,
+    // Left out: the model of the session. A small, fast one is usually enough.
+    // "model": "openrouter/some/model",
+    "thinkingLevel": "off",
+    "timeoutMs": 60000
+    // "extraPolicy": "Pushing to branches that start with me/ is always fine."
+  },
+
+  "sandbox": {
+    "enabled": true,
+    // What happens to bash when the sandbox cannot start.
+    "ifUnavailable": "ask",
+    // What happens when the agent asks to run one command without it.
+    "unsandboxed": "ask"
+  },
+
+  // Which arguments of third-party tools hold paths, hosts or a shell command.
+  "toolArguments": {
+    // "web_fetch": { "host": "url" },
+    // "run_in_terminal": { "command": "command" }
+  }
+}

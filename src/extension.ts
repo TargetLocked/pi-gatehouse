@@ -98,7 +98,7 @@ export function createGatehouse(pi: ExtensionAPI, options: ExtensionOptions): vo
     if (!opened.config.sandbox.enabled) return;
     if (!isGatedBash(pi.getAllTools().find(({ name }) => name === "bash"))) {
       ctx.ui.notify(
-        "[gatehouse] Another extension replaced the bash tool, so commands run without the sandbox. List pi-gatehouse first in your packages.",
+        "[gatehouse] Another extension replaced the bash tool, so its commands cannot be sandboxed. Each one follows sandbox.ifUnavailable. Turn one of the two extensions off.",
         "warning",
       );
       return;

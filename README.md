@@ -1,2 +1,178 @@
 # pi-gatehouse
-Permission rules, auto review and a sandbox for the Pi coding agent, in one extension
+
+Permission rules, auto review and a sandbox for the [Pi](https://github.com/earendil-works/pi) coding agent, in one extension.
+
+Every tool call the agent makes ends up in one of four places:
+
+| Your rules say | What happens |
+|---|---|
+| `allow` | It runs. |
+| `deny` | It doesn't run. |
+| `ask` | You decide. The reviewer's advice is shown next to the question. |
+| `auto`, or nothing | The reviewer, a second model call, decides alone. It asks you only when it fails. |
+
+Shell commands also run in a sandbox, whoever allowed them. They can write in the project and temp folders and reach the hosts you allow. What the sandbox stops just fails, and the agent tells you which permission it needs.
+
+One audit log says who stopped each call: a rule, the reviewer, you, or the sandbox. `/audit` turns it into config suggestions.
+
+## Install
+
+```sh
+pi install git:github.com/TargetLocked/pi-gatehouse
+```
+
+It needs Pi 1.11 or later on macOS or Linux. The sandbox uses [sandbox-runtime](https://github.com/anthropics/sandbox-runtime), which on Linux needs three packages:
+
+```sh
+sudo apt-get install bubblewrap socat ripgrep
+```
+
+Run `/gatehouse test` in Pi to check the reviewer and the sandbox.
+
+Pi doesn't load two extensions that both register a `bash` tool, so remove other bash replacements first. Don't run it next to another permission extension either, or you'll answer everything twice.
+
+## Configure
+
+Your config is `~/.pi/agent/extensions/pi-gatehouse/config.json`. [config.example.jsonc](config/config.example.jsonc) is a good start. It works without a config too, but then nothing hides your SSH keys from the agent except the reviewer.
+
+```jsonc
+{
+  "rules": {
+    "tools": { "bash": "ask", "mcp__github__*": "ask" },
+    "read":  { "~/.ssh": "deny" },
+    "write": { "./migrations": "ask", "~/.npm/": "allow" },
+    "hosts": { "registry.npmjs.org": "allow", "*.internal.example": "deny" }
+  }
+}
+```
+
+A project can bring its own rules in `.pi/gatehouse.json`, with only a `rules` section. They can make yours stricter and never looser, so they count in untrusted projects as well.
+
+If your config can't be read, every call asks until you fix it. Pi shows the error at the start.
+
+### Rules
+
+- **Paths** name a place and cover everything beneath it. `./` is the project, `~` your home, `**/` anywhere. `*` and `?` match within one name.
+- **Hosts** are `example.com`, `*.example.com` (its subdomains) or `*`, with an optional `:port`. A `*` never covers this machine itself. Name `localhost` or `127.0.0.1` to open it.
+- **Tools** are names, with `*` and `?`.
+
+The more specific rule wins, wherever it stands in the file. When neither is more specific, the stricter one wins. When a call has several parts, such as a tool and two paths, the strictest answer counts. A path without a rule goes by its tool's rule.
+
+Links are followed: a link in the project that leads elsewhere is judged by where it leads.
+
+Built-in rules, which yours replace: reading the project is allowed, `.env` files in it go to the reviewer, and `codemode` and `tool_search` are allowed because the calls they lead to are checked one by one.
+
+There are no rules for command lines. A pattern can't catch every spelling of a command, so commands are left to the reviewer and the sandbox.
+
+Some files stay closed for writing whatever the rules say: Pi's settings, credentials and extensions, and gatehouse's own config, log and code.
+
+### Reviewer
+
+```jsonc
+"reviewer": {
+  "model": "provider/model-id",  // default: the session's model
+  "thinkingLevel": "off",
+  "timeoutMs": 60000,
+  "extraPolicy": "Deploying to staging is fine without asking.",
+  "policyFile": "my-policy.md"   // replaces prompts/policy.md
+}
+```
+
+The reviewer sees the conversation, your project instructions and the exact call. It judges how risky the call is and how clearly you asked for it. The prompt is based on the auto review in [Codex](https://github.com/openai/codex).
+
+After three denials in a row the next call comes to you. Without a screen, the agent is told to stop.
+
+### Sandbox
+
+```jsonc
+"sandbox": {
+  "enabled": true,
+  "ifUnavailable": "ask",  // for bash, when the sandbox can't start
+  "unsandboxed": "ask",    // when the agent asks to run one command without it
+  "runtime": {}            // options for sandbox-runtime
+}
+```
+
+The path and host rules apply inside the sandbox as well. A running command can't stop and ask, so there `ask` works like `deny`, and a host needs an `allow`.
+
+When a command needs more, the agent tells you, and you can open it:
+
+```
+/gatehouse allow host registry.npmjs.org
+/gatehouse allow write ~/.npm/ always
+```
+
+Some commands work in no sandbox, such as `docker`. The agent can ask to run one without it and say why.
+
+Things to know:
+
+- A process left in the background ends with its command.
+- Commands can't write `.git/hooks`, `.git/config` and shell startup files, because those run code later. `git push -u` therefore pushes but doesn't save the upstream. Set `"runtime": { "allowGitConfig": true }` to open the git config.
+- Reads are open except for what your rules close. Environment variables are visible to commands.
+- In a project without git, a command can create a `.git` folder with hooks in it. Look before you run git there yourself.
+- On Linux, `**/` read rules cover the matching files that are under the project when the command starts. `/gatehouse` lists every rule the sandbox applies only in part.
+- On Linux, write rules with `*` can't be enforced for commands. An `allow` is left out, and with a `deny` or `ask` every command follows `ifUnavailable`.
+
+What you type yourself with `!` runs as before, without the sandbox.
+
+## Commands
+
+| | |
+|---|---|
+| `/gatehouse` | What is active, session rules, and what the sandbox blocked lately |
+| `/gatehouse allow host\|read\|write\|tool <what> [always]` | Add a rule for this session or for good. Without arguments, pick from what was blocked. |
+| `/gatehouse approve` | Let the last denied call through once |
+| `/gatehouse mode prompt\|normal\|off` | Ask you instead of deciding alone, or switch everything off for this session |
+| `/gatehouse test` | Try the reviewer and the sandbox |
+| `/audit [all]` | Denials in this project by who made them, and rules that would have helped |
+
+## Other tools
+
+**Codemode.** Every call a script makes is checked. The reviewer sees the script and what its calls returned so far. Repeated identical calls in one script are judged once, and questions from one script can be answered together.
+
+**MCP and third-party tools** go by their name in `tools`, and otherwise to the reviewer. Tell gatehouse which arguments matter to apply your path and host rules to them:
+
+```jsonc
+"toolArguments": {
+  "web_fetch": { "host": "url" },
+  "save_*":    { "write": "options.path" },
+  "run_in_*":  { "command": "command" }
+}
+```
+
+A tool with a mapped `command` gets a sandboxed command line. A tool that seems to take a shell command and isn't mapped asks you each time.
+
+Tools that run their commands through Pi's `bash`, such as [pi-background](https://github.com/Pringled/pi-extensions/tree/main/packages/pi-background), need no mapping. Allow the tool itself (`"bg_run": "allow"`), and its commands are checked and sandboxed as `bash` calls.
+
+An MCP server or an extension is a program of its own, and the sandbox covers only the commands it hands over. To confine a whole MCP server, start it with sandbox-runtime's `srt` command.
+
+**Subagents** that run in the same process share your rules, prompts, sandbox and log. The reviewer sees your conversation and knows that the subagent's task was written by an agent. Subagents in a process of their own have the same rules and sandbox. Nobody can answer a prompt there, so what would ask is denied, and the reviewer doesn't take the task as your word.
+
+## Audit log
+
+`~/.pi/agent/extensions/pi-gatehouse/logs/audit.jsonl` has one JSON line per call, and another for each command the sandbox held back:
+
+```json
+{"type":"call","tool":"bash","target":"npm publish","decision":"deny","source":"auto","reason":"...","sandbox":"on"}
+{"type":"sandbox","tool":"bash","target":"npm ci","decision":"deny","source":"sandbox","blocks":[{"kind":"host","value":"registry.npmjs.org:443","certain":true}]}
+```
+
+`source` is `rule`, `auto`, `manual`, `sandbox`, `unanswered` (nobody could be asked) or `off`. Values that look like secrets are masked, and file contents are never logged. Turn it off with `"audit": { "enabled": false }`.
+
+## Limits
+
+This guards against an agent that makes mistakes or falls for a prompt injection. It isn't a wall against other extensions, which run with all of Pi's rights. A reviewer is a model and can be wrong, so put what must never happen in a `deny` rule.
+
+## Develop
+
+```sh
+npm install
+npm run check
+npm test
+npm run e2e                  # real Pi and sandbox, scripted model
+node test/e2e/play.mjs       # the same by hand, in the terminal
+```
+
+## License
+
+[GPL-3.0-only](LICENSE). The prompts are adapted from Codex under the Apache License 2.0, see [prompts/NOTICE](prompts/NOTICE).
