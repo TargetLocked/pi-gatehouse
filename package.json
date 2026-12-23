@@ -1,0 +1,60 @@
+{
+  "name": "pi-gatehouse",
+  "version": "0.1.0",
+  "description": "Permission rules, auto review and a sandbox for the Pi coding agent, in one extension",
+  "type": "module",
+  "keywords": [
+    "pi-package",
+    "pi",
+    "pi-extension",
+    "pi-coding-agent",
+    "permissions",
+    "auto-review",
+    "sandbox"
+  ],
+  "license": "GPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TargetLocked/pi-gatehouse.git"
+  },
+  "homepage": "https://github.com/TargetLocked/pi-gatehouse#readme",
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "src",
+    "prompts",
+    "config/config.example.jsonc",
+    "README.md",
+    "LICENSE"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "node test/e2e/run.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sandbox-runtime": "0.0.84",
+    "jsonc-parser": "^3.3.1"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": ">=1.11.0",
+    "@earendil-works/pi-coding-agent": ">=1.11.0",
+    "@earendil-works/pi-tui": ">=1.11.0",
+    "typebox": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "^1.11.0",
+    "@earendil-works/pi-coding-agent": "^1.11.0",
+    "@earendil-works/pi-tui": "^1.11.0",
+    "@types/node": "^26.6.12",
+    "typebox": "*",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
