@@ -1,4 +1,5 @@
 import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { ToolCallEvent } from "@earendil-works/pi-coding-agent";
@@ -10,6 +11,7 @@ import { defaultConfig, type GatehouseConfig } from "../../src/config";
 import { Gate } from "../../src/gate";
 import type { ReviewRequest, ReviewResult } from "../../src/reviewer/review";
 import type { SandboxRunner, SandboxStatus } from "../../src/sandbox/host";
+import { canWrite } from "../../src/sandbox/policy";
 import { type Role, SharedState } from "../../src/shared";
 import { folder, rule } from "./helpers";
 
@@ -201,6 +203,16 @@ describe("answers that last", () => {
 });
 
 describe("shell commands", () => {
+  it("keeps the shared temp folder closed, and Pi's code in it whatever the rules say", () => {
+    const code = join(tmpdir(), "jiti/src-gate.1.mjs");
+    const { gate } = setup();
+    expect(canWrite(gate.filesystem(), join(tmpdir(), "x"))).toBe(false);
+    const open = setup({ config: rules(rule("write", tmpdir(), "allow")) }).gate;
+    expect(canWrite(open.filesystem(), join(tmpdir(), "x"))).toBe(true);
+    expect(canWrite(open.filesystem(), code)).toBe(false);
+    expect(open.policy.isProtected(code)).toBe(true);
+  });
+
   it("runs sandboxed unless the call was cleared to leave", async () => {
     const t = setup();
     await t.call("bash", { command: "ls" }, { id: "in" });
@@ -250,6 +262,18 @@ describe("scripts", () => {
     await t.call("bash", { command: "b" }, { id: "p/3", parent: "p" });
     expect(t.reviews).toHaveLength(2);
     expect(t.reviews[1]?.action.script).toEqual({ source: "SCRIPT", results_so_far: [expect.stringContaining("output of a")] });
+  });
+
+  it("allows a repeat again only when you do", async () => {
+    const t = setup({ config: rules(rule("tools", "x", "ask"), rule("tools", "codemode", "allow")), review: () => "deny" });
+    await t.call("codemode", { code: "" }, { id: "p" });
+    await t.call("x", {}, { id: "p/1", parent: "p" });
+    await t.call("x", {}, { id: "p/2", parent: "p" });
+    expect(t.prompts).toHaveLength(2);
+    await t.call("bash", { command: "a" });
+    t.gate.approveLast();
+    expect((await t.call("bash", { command: "a" }, { id: "p/3", parent: "p" })).blocked).toBe(false);
+    expect((await t.call("bash", { command: "a" }, { id: "p/4", parent: "p" })).blocked).toBe(true);
   });
 
   it("withdraws a question when the script ends", async () => {

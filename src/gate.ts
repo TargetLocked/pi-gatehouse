@@ -9,7 +9,9 @@
  * the call is denied.
  */
 
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
+
+import { join } from "node:path";
 
 import type { ExtensionContext, ToolCallEvent, ToolCallEventResult, ToolInfo } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
@@ -27,6 +29,7 @@ import { collectTranscript } from "./reviewer/transcript";
 import { formatHost, type HostTarget } from "./rules/hosts";
 import { actionOf, describeRule, Policy } from "./rules/policy";
 import { explainBlocks, findBlocks, HOST_REASON, isRelevant } from "./sandbox/blocks";
+import { ignoreFile, ownIgnoreRules, placeholders } from "./sandbox/git";
 import type { HostVerdict, WrappedCommand } from "./sandbox/host";
 import { type FilesystemPolicy, findGitFolders, gitCodePaths, translatePolicy } from "./sandbox/policy";
 import { filterFind, filterGrep } from "./search";
@@ -118,6 +121,7 @@ export class Gate {
   private readonly calls = new Map<string, Call>();
   private readonly gitFolders: string[];
   private readonly home: string;
+  private ownIgnoreRules: { rules: string | undefined } | undefined;
   private loaded: LoadedConfig;
 
   constructor(private readonly options: GateOptions) {
@@ -216,11 +220,13 @@ export class Gate {
     const parent = call.parent === undefined ? undefined : this.calls.get(call.parent);
     if (!parent) return { verdict: await this.decide(call, tool, shell, signal), reused: false };
     // A script that repeats a call gets the same answer without a new review.
+    // What you allowed once, you allowed once.
     const key = callKey(call);
     const earlier = parent.verdicts.get(key);
     if (earlier) {
       const verdict = await earlier;
-      if (verdict.source !== "unanswered") return { verdict, reused: true };
+      const wasYours = verdict.source === "unanswered" || (verdict.source === "manual" && verdict.decision === "allow");
+      if (!wasYours) return { verdict, reused: true };
     }
     const pending = this.decide(call, tool, shell, signal);
     parent.verdicts.set(key, pending);
@@ -376,15 +382,30 @@ export class Gate {
   }
 
   filesystem(): FilesystemPolicy {
+    const { cwd } = this.options.ctx;
+    const allowConfig = this.config.sandbox.runtime.allowGitConfig === true;
     return translatePolicy(this.policy, {
       platform: process.platform,
-      writeRoots: [...new Set([this.options.ctx.cwd, "/tmp", tmpdir(), ...this.gitFolders])],
-      closedPaths: this.gitFolders.flatMap(gitCodePaths),
+      // Not the shared temp folder: programs outside the sandbox keep code there
+      // that they run later. Commands get one of their own as $TMPDIR.
+      writeRoots: [cwd, ...this.gitFolders],
+      // sandbox-runtime does the same for the folder Pi was started in.
+      closedPaths: [...this.gitFolders, join(cwd, ".git")].flatMap((folder) => gitCodePaths(folder, allowConfig)),
     });
   }
 
   wrap(command: string, fs: FilesystemPolicy, signal?: AbortSignal, shell?: string): Promise<WrappedCommand> {
-    return this.options.shared.sandbox.wrap(command, fs, { signal, shell });
+    return this.options.shared.sandbox.wrap(command, fs, { signal, shell, gitIgnore: this.gitIgnore(fs) });
+  }
+
+  private gitIgnore(fs: FilesystemPolicy): string | undefined {
+    if (process.platform !== "linux") return undefined;
+    this.ownIgnoreRules ??= { rules: ownIgnoreRules(this.options.ctx.cwd) };
+    const { rules } = this.ownIgnoreRules;
+    if (rules === undefined) return undefined;
+    const { cwd } = this.options.ctx;
+    const closed = fs.denyWrite.flatMap((entry) => (typeof entry === "string" ? [] : [entry.path]));
+    return ignoreFile(cwd, placeholders(cwd, closed), rules);
   }
 
   /** How the bash tool must run a call. Anything the hook did not decide runs sandboxed. */
@@ -737,7 +758,7 @@ export class Gate {
       const hosts = this.policy.allowedHosts();
       lines.push(
         "bash commands run in a sandbox:",
-        `- They can write only to ${fs.writable.join(", ")} and $TMPDIR.`,
+        `- They can write only to ${fs.writable.join(", ")} and to the temp folder $TMPDIR, not to /tmp.`,
         `- They can reach ${hosts.length ? `only these hosts: ${hosts.join(", ")}` : "no network hosts"}.`,
         ...(fs.unreadable.length ? [`- They cannot read ${fs.unreadable.map((p) => p.replace(/ \(\w+\)$/, "")).join(", ")}.`] : []),
         "- When the task needs more, tell the user which host or path and why. They can allow it with /gatehouse allow.",

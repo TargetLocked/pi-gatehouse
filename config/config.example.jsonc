@@ -23,7 +23,7 @@
       "~/.git-credentials": "deny",
       "~/.npmrc": "ask"
     },
-    // bash can write in the project, in temp folders, and where a rule allows it.
+    // bash can write in the project, in its own $TMPDIR, and where a rule allows it.
     "write": {
       // The slash at the end marks a folder, which is created when missing.
       "~/.npm/": "allow",

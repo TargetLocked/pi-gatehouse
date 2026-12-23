@@ -3,7 +3,7 @@
  */
 
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 
 import type { SandboxBlock } from "../audit/log";
@@ -19,6 +19,8 @@ const ALWAYS_PROTECTED =
 
 const MISSING =
   "a rule allows it, but the sandbox can only open what exists already. Create the file with the write tool first";
+
+const TEMP_FOLDERS = [...new Set(["/tmp", "/private/tmp", tmpdir(), realPath(tmpdir())])];
 
 /** Places a command can always write, which the sandbox reports all the same. */
 const NEVER_BLOCKED = /^(\/dev\/|\/proc\/|(\/private)?\/tmp\/claude(\/|$))/;
@@ -82,6 +84,10 @@ export function findBlocks(outcome: CommandOutcome): SandboxBlock[] {
       if (!fixed && canWrite(outcome.fs, path)) {
         if (!outcome.failed || !outcome.fs.missing.some((p) => matchesPath(p, path)) || existsSync(path)) continue;
         add({ kind: "write", value: path, certain: true, fixed: MISSING });
+        continue;
+      }
+      if (!fixed && TEMP_FOLDERS.some((folder) => isInside(path, folder))) {
+        add({ kind: "write", value: path, certain: true, fixed: "commands have a temp folder of their own, use $TMPDIR" });
         continue;
       }
       // The slash marks a folder, which a rule for it then can create.

@@ -6,13 +6,14 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import type { SandboxManager as SandboxManagerType, SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
 
 import type { HostTarget } from "../rules/hosts";
+import { useIgnoreFile } from "./git";
 import type { FilesystemPolicy } from "./policy";
 
 type Manager = typeof SandboxManagerType;
@@ -34,17 +35,26 @@ export interface WrappedCommand {
   release(): void;
 }
 
+export interface WrapOptions {
+  shell?: string;
+  signal?: AbortSignal;
+  /** The text of an ignore file for git, see git.ts. */
+  gitIgnore?: string;
+}
+
 export interface SandboxRunner {
   start(runtimeOptions: Record<string, unknown>): Promise<SandboxStatus>;
   readonly status: SandboxStatus;
   readonly scratchDir: string | undefined;
-  wrap(command: string, fs: FilesystemPolicy, options?: { shell?: string; signal?: AbortSignal }): Promise<WrappedCommand>;
+  wrap(command: string, fs: FilesystemPolicy, options?: WrapOptions): Promise<WrappedCommand>;
   stop(): Promise<void>;
 }
 
 export class SandboxHost implements SandboxRunner {
   status: SandboxStatus = { state: "starting" };
   scratchDir: string | undefined;
+  /** Holds the scratch folder and files that commands may read, not write. */
+  private baseDir: string | undefined;
   private manager: Manager | undefined;
   private starting: Promise<SandboxStatus> | undefined;
   private startedWith = "";
@@ -102,7 +112,11 @@ export class SandboxHost implements SandboxRunner {
         true,
       );
       this.manager = SandboxManager;
-      this.scratchDir ??= mkdtempSync(join(tmpdir(), "pi-gatehouse-"));
+      if (!this.scratchDir) {
+        this.baseDir = realpathSync(mkdtempSync(join(tmpdir(), "pi-gatehouse-")));
+        this.scratchDir = join(this.baseDir, "tmp");
+        mkdirSync(this.scratchDir, { mode: 0o700 });
+      }
       await this.selfTest();
       return { state: "ready" };
     } catch (error) {
@@ -141,7 +155,7 @@ export class SandboxHost implements SandboxRunner {
   async wrap(
     command: string,
     fs: FilesystemPolicy,
-    options: { shell?: string; signal?: AbortSignal } = {},
+    options: WrapOptions = {},
   ): Promise<WrappedCommand> {
     if (!this.manager || this.status.state !== "ready") throw new Error("the sandbox is not running");
     return this.wrapWith(this.manager, command, fs, options);
@@ -151,7 +165,7 @@ export class SandboxHost implements SandboxRunner {
     manager: Manager,
     command: string,
     fs: Pick<FilesystemPolicy, "denyRead" | "allowRead" | "allowWrite" | "denyWrite" | "createFolders">,
-    options: { shell?: string; signal?: AbortSignal } = {},
+    options: WrapOptions = {},
   ): Promise<WrappedCommand> {
     const id = `gatehouse-${randomBytes(16).toString("base64url")}`;
     for (const folder of fs.createFolders) {
@@ -162,8 +176,18 @@ export class SandboxHost implements SandboxRunner {
       }
     }
     const scratch = this.scratchDir;
-    const setup = scratch ? `export TMPDIR=${quote(scratch)}\n` : "";
-    const wrapped = await manager.wrapWithSandbox(
+    let setup = scratch ? `export TMPDIR=${quote(scratch)}\n` : "";
+    let ignoreFile: string | undefined;
+    // The lines for git need a POSIX shell. In another one git works as far as it can.
+    if (options.gitIgnore && this.baseDir && /^(ba|da|z|k)?sh$/.test(basename(options.shell ?? "bash"))) {
+      ignoreFile = join(this.baseDir, `${id}.gitignore`);
+      writeFileSync(ignoreFile, options.gitIgnore, { flag: "wx", mode: 0o600 });
+      setup += useIgnoreFile(quote(ignoreFile));
+    }
+    const cleanUp = () => {
+      if (ignoreFile) rmSync(ignoreFile, { force: true });
+    };
+    const wrapping = manager.wrapWithSandbox(
       setup + command,
       options.shell,
       {
@@ -177,6 +201,10 @@ export class SandboxHost implements SandboxRunner {
       options.signal,
       { commandId: id, commandText: command },
     );
+    const wrapped = await wrapping.catch((error: unknown) => {
+      cleanUp();
+      throw error;
+    });
     let released = false;
     return {
       id,
@@ -189,6 +217,7 @@ export class SandboxHost implements SandboxRunner {
       release: () => {
         if (released) return;
         released = true;
+        cleanUp();
         manager.cleanupAfterCommand();
       },
     };
@@ -200,7 +229,8 @@ export class SandboxHost implements SandboxRunner {
     this.starting = undefined;
     this.startedWith = "";
     this.status = { state: "starting" };
-    if (this.scratchDir) rmSync(this.scratchDir, { recursive: true, force: true });
+    if (this.baseDir) rmSync(this.baseDir, { recursive: true, force: true });
+    this.baseDir = undefined;
     this.scratchDir = undefined;
   }
 

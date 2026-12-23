@@ -42,7 +42,7 @@ export interface FilesystemPolicy {
 
 export interface TranslateOptions {
   platform: NodeJS.Platform;
-  /** Folders every command may write to: the project, temp folders, git's own. */
+  /** Folders every command may write to: the project and git's own. */
   writeRoots: string[];
   /** Places inside those that stay closed, such as the hooks of a git folder outside the project. */
   closedPaths?: string[];
@@ -301,6 +301,8 @@ function isWithin(path: string, folder: string): boolean {
 }
 
 /** Files in a git folder that run code outside the sandbox if a command writes them. */
-export function gitCodePaths(gitFolder: string): string[] {
-  return ["hooks", "config", "config.worktree"].map((name) => join(gitFolder, name)).filter((path) => existsSync(path));
+export function gitCodePaths(gitFolder: string, allowConfig = false): string[] {
+  return ["hooks", ...(allowConfig ? [] : ["config", "config.worktree"])]
+    .map((name) => join(gitFolder, name))
+    .filter((path) => existsSync(path));
 }

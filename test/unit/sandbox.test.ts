@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { Policy } from "../../src/rules/policy";
 import { type CommandOutcome, explainBlocks, findBlocks, HOST_REASON, isRelevant } from "../../src/sandbox/blocks";
+import { ignoreFile, placeholders } from "../../src/sandbox/git";
 import { canWrite, findGitFolders, gitCodePaths, isHidden, translatePolicy } from "../../src/sandbox/policy";
 import type { Rule } from "../../src/types";
 import { folder, rule } from "./helpers";
@@ -101,6 +102,22 @@ describe("findGitFolders", () => {
   });
 });
 
+describe("the ignore file for git", () => {
+  it("names the placeholders by where they will appear, after your own rules", () => {
+    const root = folder({ "app/.vscode/settings.json": "", "app/.pi/x": "" });
+    mkdirSync(join(root, ".git"));
+    const app = join(root, "app");
+    const paths = placeholders(app, [join(app, ".pi/extensions"), join(app, "made up/x"), join(root, "outside")]);
+    expect(paths).toContain(join(app, ".pi/extensions"));
+    expect(paths).not.toContain(join(app, ".vscode"));
+    const lines = ignoreFile(app, paths, "*.log\n").split("\n");
+    expect(lines[0]).toBe("*.log");
+    expect(lines).toContain("/app/.bashrc");
+    expect(lines).toContain("/app/made\\ up");
+    expect(lines.join()).not.toContain("outside");
+  });
+});
+
 describe("findBlocks", () => {
   const { fs, cwd, home } = translate([rule("read", "~/.ssh", "deny"), rule("write", "~/new", "allow")]);
   const outcome = (over: Partial<CommandOutcome>): CommandOutcome => ({
@@ -128,8 +145,13 @@ describe("findBlocks", () => {
   });
 
   it("skips writes that succeeded and folders that exist", () => {
-    const violations = [`deny openat ${cwd}/x`, "deny openat /tmp/scratch/x", "deny openat /dev/null", `deny mkdir ${home}`, `deny mkdir ${home}/.new`];
-    expect(findBlocks(outcome({ violations }))).toEqual([{ kind: "write", value: `${home}/.new/`, certain: true }]);
+    const violations = [`deny openat ${cwd}/x`, "deny openat /tmp/scratch/x", "deny openat /dev/null", `deny mkdir ${home}`, "deny mkdir /elsewhere/.new"];
+    expect(findBlocks(outcome({ violations }))).toEqual([{ kind: "write", value: "/elsewhere/.new/", certain: true }]);
+  });
+
+  it("points to $TMPDIR instead of offering the shared temp folder", () => {
+    const [block] = findBlocks(outcome({ violations: ["deny openat /tmp/x"] }));
+    expect(block?.fixed).toContain("$TMPDIR");
   });
 
   it("explains an open place that does not exist yet", () => {

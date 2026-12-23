@@ -1,6 +1,7 @@
 // End-to-end checks: the real Pi and the real sandbox, with a scripted model.
 // Usage: npm run e2e [-- <part of a test's name>]
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
@@ -48,7 +49,7 @@ test("rules decide first and the reviewer decides the rest", async () => {
   assert.equal(reviews[0].action.sandbox.state, "on");
 });
 
-test("bash writes in the project and temp folders only", async () => {
+test("bash writes in the project and its own temp folder only", async () => {
   const outside = join(homedir(), `.gatehouse-e2e-${process.pid}`);
   const { results, project, sandbox } = await run([
     bash(`echo in > in.txt; echo tmp > "$TMPDIR/x" && cat "$TMPDIR/x"; echo out > ${outside}`),
@@ -103,6 +104,31 @@ test("the agent cannot change its own rules", async () => {
   }
   assert.match(readFileSync(join(agentDir, "extensions/pi-gatehouse/config.json"), "utf8"), /reviewer/);
   assert.match(results[0], /built-in protection/);
+});
+
+test("a command cannot touch the compiled extension code that Pi loads next", async () => {
+  const { results } = await run(
+    [bash("ls /tmp/jiti | head -1; touch /tmp/jiti/planted.mjs; mv /tmp/jiti /tmp/jiti-moved")],
+    { config: { rules: { write: { "/tmp": "allow" } } } },
+  );
+  assert.ok(existsSync("/tmp/jiti"));
+  assert.ok(!existsSync("/tmp/jiti/planted.mjs"), results[0]);
+});
+
+test("git add -A and commit work in a project, a worktree and a subfolder", async () => {
+  const space = createWorkspace(model, { files: { "a.txt": "1", "sub/b.txt": "1" } });
+  const git = (...args) => execFileSync("git", args, { cwd: space.project, encoding: "utf8" });
+  git("init", "-q");
+  for (const [key, value] of [["user.email", "e2e@example.com"], ["user.name", "e2e"], ["commit.gpgsign", "false"]]) git("config", key, value);
+  git("commit", "-q", "--allow-empty", "-m", "start");
+  git("worktree", "add", "-q", "../tree");
+  for (const folder of [space.project, join(space.work, "tree"), join(space.project, "sub")]) {
+    const { results } = await runPi(model, { ...space, project: folder }, [
+      bash("echo new > new.txt && git add -A && git commit -q -m new && git show --name-only --format= HEAD; git status --short"),
+    ]);
+    assert.match(results[0], /new\.txt/);
+    assert.doesNotMatch(results[0], /\.bashrc|\.vscode|\.pi|fatal/);
+  }
 });
 
 test("a project can tighten the rules but not loosen them", async () => {

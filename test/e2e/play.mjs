@@ -9,6 +9,7 @@ const [config = "{}", ...extensions] = process.argv.slice(2);
 const model = await startModel();
 const workspace = createWorkspace(model, {
   config: JSON.parse(config),
+  settings: { defaultTools: ["+codemode", "+grep"] },
   files: { "notes.txt": "hello\n", ".env": "API_TOKEN=not-a-real-one\n" },
 });
 spawnSync("git", ["init", "-q"], { cwd: workspace.project });

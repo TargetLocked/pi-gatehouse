@@ -11,7 +11,7 @@ Every tool call the agent makes ends up in one of four places:
 | `ask` | You decide. The reviewer's advice is shown next to the question. |
 | `auto`, or nothing | The reviewer, a second model call, decides alone. It asks you only when it fails. |
 
-Shell commands also run in a sandbox, whoever allowed them. They can write in the project and temp folders and reach the hosts you allow. What the sandbox stops just fails, and the agent tells you which permission it needs.
+Shell commands also run in a sandbox, whoever allowed them. They can write in the project and a temp folder of their own, and reach the hosts you allow. What the sandbox stops just fails, and the agent tells you which permission it needs.
 
 One audit log says who stopped each call: a rule, the reviewer, you, or the sandbox. `/audit` turns it into config suggestions.
 
@@ -106,8 +106,10 @@ Some commands work in no sandbox, such as `docker`. The agent can ask to run one
 
 Things to know:
 
+- Commands get their own temp folder as `$TMPDIR`. The shared `/tmp` is closed for writing, because Pi keeps compiled extension code there.
 - A process left in the background ends with its command.
 - Commands can't write `.git/hooks`, `.git/config` and shell startup files, because those run code later. `git push -u` therefore pushes but doesn't save the upstream. Set `"runtime": { "allowGitConfig": true }` to open the git config.
+- On Linux, names such as `.bashrc` and `.vscode` that don't exist in the project show up as empty placeholders while a command runs. Git is told to ignore them. Tools that copy or pack the whole folder may stumble over them.
 - Reads are open except for what your rules close. Environment variables are visible to commands.
 - In a project without git, a command can create a `.git` folder with hooks in it. Look before you run git there yourself.
 - On Linux, `**/` read rules cover the matching files that are under the project when the command starts. `/gatehouse` lists every rule the sandbox applies only in part.
@@ -128,7 +130,7 @@ What you type yourself with `!` runs as before, without the sandbox.
 
 ## Other tools
 
-**Codemode.** Every call a script makes is checked. The reviewer sees the script and what its calls returned so far. Repeated identical calls in one script are judged once, and questions from one script can be answered together.
+**Codemode.** Every call a script makes is checked. The reviewer sees the script and what its calls returned so far. The reviewer judges identical calls in one script once, and questions from one script can be answered together.
 
 **MCP and third-party tools** go by their name in `tools`, and otherwise to the reviewer. Tell gatehouse which arguments matter to apply your path and host rules to them:
 
