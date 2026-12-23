@@ -126,7 +126,7 @@ function groupOf(path: string, home: string): string {
 
 function commonFolder(paths: string[], group: string): string {
   const only = paths.length === 1 ? paths[0] : undefined;
-  return only ?? group;
+  return only ?? `${group}/`;
 }
 
 function count(items: string[]): [string, number][] {

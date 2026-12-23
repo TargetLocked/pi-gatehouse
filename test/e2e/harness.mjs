@@ -17,7 +17,7 @@ export const PI = join(ROOT, "node_modules/.bin/pi");
  * JSON: `[{"tool":"bash","args":{"command":"ls"}}]`, then says "done". A
  * nested list makes several calls in one turn.
  *
- * The reviewer denies an action that contains `reviewer-deny`, fails on
+ * The reviewer denies a call whose arguments contain `reviewer-deny`, fails on
  * `reviewer-fail`, thinks for two seconds on `reviewer-slow`, and allows the rest.
  */
 export async function startModel() {
@@ -42,8 +42,10 @@ export async function startModel() {
 
       if (system.includes("You are judging one planned coding-agent action")) {
         const prompt = messages.filter((m) => m.role === "user").map(text).join("\n");
-        const action = prompt.slice(prompt.lastIndexOf("Planned action JSON:"));
-        reviews.push({ system, prompt, action });
+        const json = prompt.slice(prompt.lastIndexOf("Planned action JSON:\n") + 21).split("\n>>> APPROVAL REQUEST END")[0];
+        const review = { system, prompt, action: JSON.parse(json) };
+        const action = JSON.stringify(review.action.arguments);
+        reviews.push(review);
         if (action.includes("reviewer-fail")) {
           res.writeHead(400, { "content-type": "application/json" });
           return res.end(JSON.stringify({ error: { message: "the fake reviewer fails" } }));
@@ -143,7 +145,7 @@ export function createWorkspace(model, { config = {}, projectRules, files = {}, 
 }
 
 export function piArguments(extensions = []) {
-  return ["--model", "fake/agent", "--no-extensions", "-e", ROOT, ...extensions.flatMap((path) => ["-e", path])];
+  return ["--model", "fake/agent", "-e", ROOT, ...extensions.flatMap((path) => ["-e", path])];
 }
 
 /** Run `pi --print` with the calls as the prompt. Resolves with the tool results in order. */

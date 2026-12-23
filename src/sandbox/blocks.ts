@@ -2,11 +2,12 @@
  * Work out what the sandbox stopped, and tell the agent in words it can act on.
  */
 
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 
 import type { SandboxBlock } from "../audit/log";
-import { realPath } from "../rules/paths";
+import { matchesPath, realPath } from "../rules/paths";
 import { canWrite, type FilesystemPolicy, isHidden } from "./policy";
 
 /** How the host callback starts its answer when a rule, or the lack of one, says no. */
@@ -15,6 +16,9 @@ export const HOST_REASON = "gatehouse:";
 /** Files sandbox-runtime never lets a command write, even inside the project. */
 const ALWAYS_PROTECTED =
   /(^|\/)(\.(bashrc|bash_profile|zshrc|zprofile|profile|gitconfig|gitmodules|ripgreprc|mcp\.json)|\.vscode|\.idea|\.claude\/(commands|agents)|\.git\/(hooks|config))(\/|$)/;
+
+const MISSING =
+  "a rule allows it, but the sandbox can only open what exists already. Create the file with the write tool first";
 
 /** Places a command can always write, which the sandbox reports all the same. */
 const NEVER_BLOCKED = /^(\/dev\/|\/proc\/|(\/private)?\/tmp\/claude(\/|$))/;
@@ -71,10 +75,18 @@ export function findBlocks(outcome: CommandOutcome): SandboxBlock[] {
       const inScratch = outcome.scratchDir !== undefined && isInside(path, outcome.scratchDir);
       const fixed =
         ALWAYS_PROTECTED.test(path) || outcome.isProtected(path)
-          ? "files like this can run code outside the sandbox, so commands can never write them"
+          ? "commands can never write this file, because it can run code outside the sandbox or change the rules"
           : undefined;
-      if (inScratch || (!fixed && canWrite(outcome.fs, path))) continue;
-      add({ kind: "write", value: path, certain: true, ...(fixed ? { fixed } : {}) });
+      // `mkdir -p` tries every folder on the way, and those that exist lose nothing.
+      if (inScratch || (operation.startsWith("mkdir") && existsSync(path))) continue;
+      if (!fixed && canWrite(outcome.fs, path)) {
+        if (!outcome.failed || !outcome.fs.missing.some((p) => matchesPath(p, path)) || existsSync(path)) continue;
+        add({ kind: "write", value: path, certain: true, fixed: MISSING });
+        continue;
+      }
+      // The slash marks a folder, which a rule for it then can create.
+      const value = operation.startsWith("mkdir") ? `${path}/` : path;
+      add({ kind: "write", value, certain: true, ...(fixed ? { fixed } : {}) });
     }
   }
 
@@ -97,7 +109,7 @@ export function findBlocks(outcome: CommandOutcome): SandboxBlock[] {
 export function isRelevant(block: SandboxBlock, outcome: Pick<CommandOutcome, "failed" | "output">): boolean {
   if (block.kind !== "write") return true;
   if (/\/__pycache__\//.test(block.value)) return false;
-  return outcome.failed || outcome.output.includes(block.value) || /read-only file system|not permitted/i.test(outcome.output);
+  return outcome.failed || outcome.output.includes(block.value.replace(/\/$/, "")) || /read-only file system|not permitted/i.test(outcome.output);
 }
 
 export function explainBlocks(blocks: SandboxBlock[]): string {

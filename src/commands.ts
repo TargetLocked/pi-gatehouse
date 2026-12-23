@@ -14,6 +14,7 @@ import type { Mode, Surface } from "./types";
 export interface CommandOptions {
   gate(ctx: ExtensionCommandContext): Gate;
   shared(): SharedState;
+  recentBlocks(): readonly SandboxBlock[];
   audit(): AuditLog;
   /** Read the config files again after a change. */
   reload(ctx: ExtensionCommandContext): void;
@@ -40,8 +41,14 @@ export function registerCommands(pi: ExtensionAPI, options: CommandOptions): voi
   pi.registerCommand("gatehouse", {
     description: "Permissions: status, allow, approve, mode, test",
     getArgumentCompletions: (prefix) => {
-      const items = Object.entries(SUBCOMMANDS)
-        .filter(([name]) => name.startsWith(prefix.trimStart()))
+      const typed = prefix.trimStart();
+      const blocked = typed.startsWith("allow ") ? [...offersOf(options.recentBlocks()).keys()] : [];
+      const items = [
+        ...Object.entries(SUBCOMMANDS),
+        ...blocked.map((what): [string, string] => [`allow ${what}`, "blocked by the sandbox lately"]),
+      ]
+        // Offering what is already typed would only cost another Enter.
+        .filter(([name]) => name.startsWith(typed) && name !== typed)
         .map(([name, description]) => ({ value: name, label: name, description }));
       return items.length ? items : null;
     },
@@ -143,7 +150,7 @@ export function registerCommands(pi: ExtensionAPI, options: CommandOptions): voi
   pi.registerCommand("audit", {
     description: "What was denied in this project, by whom, and which config changes would help",
     getArgumentCompletions: (prefix) =>
-      "all".startsWith(prefix.trim()) ? [{ value: "all", label: "all", description: "every project" }] : null,
+      prefix.trim() !== "all" && "all".startsWith(prefix.trim()) ? [{ value: "all", label: "all", description: "every project" }] : null,
     handler: async (args, ctx) => {
       const everywhere = args.trim() === "all";
       const log = options.audit();
@@ -173,16 +180,22 @@ export function registerCommands(pi: ExtensionAPI, options: CommandOptions): voi
   });
 }
 
-async function pickBlock(
-  ctx: ExtensionCommandContext,
-  blocks: readonly SandboxBlock[],
-): Promise<{ offer: RuleOffer; always: boolean } | undefined> {
+/** The rules that would open what was blocked, by how you would type them. */
+function offersOf(blocks: readonly SandboxBlock[]): Map<string, RuleOffer> {
   const offers = new Map<string, RuleOffer>();
   for (const { kind, value, fixed } of blocks) {
     if (fixed) continue;
     const pattern = kind === "host" ? withoutPort(value) : value;
     offers.set(`${kind} ${pattern}`, { surface: KINDS[kind] as Surface, pattern });
   }
+  return offers;
+}
+
+async function pickBlock(
+  ctx: ExtensionCommandContext,
+  blocks: readonly SandboxBlock[],
+): Promise<{ offer: RuleOffer; always: boolean } | undefined> {
+  const offers = offersOf(blocks);
   if (!offers.size) {
     ctx.ui.notify(`The sandbox blocked nothing lately.\n${usage()}`, "info");
     return undefined;

@@ -138,7 +138,7 @@ export function createGatehouse(pi: ExtensionAPI, options: ExtensionOptions): vo
 
   pi.on("tool_call", (event, ctx) => open(ctx).onToolCall(event, ctx.signal));
 
-  pi.on("tool_result", (event, ctx) => {
+  pi.on("tool_result", async (event, ctx) => {
     const opened = open(ctx);
     const text = event.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
     let changed: string | undefined;
@@ -146,7 +146,7 @@ export function createGatehouse(pi: ExtensionAPI, options: ExtensionOptions): vo
       const filtered = opened.filterSearch(event.toolCallId, text);
       if (filtered !== text) changed = filtered;
     }
-    const note = opened.finishMapped(event.toolCallId, text, event.isError);
+    const note = await opened.finishMapped(event.toolCallId, text, event.isError);
     opened.noteResult(event.toolCallId, changed ?? text, event.isError);
     if (changed !== undefined) return { content: [{ type: "text", text: changed }] };
     if (note) {
@@ -165,6 +165,7 @@ export function createGatehouse(pi: ExtensionAPI, options: ExtensionOptions): vo
   registerCommands(pi, {
     gate: open,
     shared: () => shared ?? sharedState(),
+    recentBlocks: () => gate?.recentBlocks ?? [],
     audit: () => audit,
     reload: (ctx) => open(ctx).useConfig(loadConfig(agentDir, ctx.cwd)),
     showStatus,

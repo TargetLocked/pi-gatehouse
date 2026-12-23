@@ -103,6 +103,7 @@ type ShellState =
   | { state: "unavailable"; why: string }
   | { state: "bypass"; justification: string };
 
+const REPORT_DELAY_MS = 100;
 const RESULT_CAP = 1_500;
 const RESULTS_KEPT = 20;
 const NO_WORKAROUND =
@@ -423,7 +424,8 @@ export class Gate {
       hostHasRule: (host, port) => this.policy.host({ host, port }) !== undefined,
     });
     if (!blocks.length) return undefined;
-    this.recentBlocks = [...blocks, ...this.recentBlocks].slice(0, 20);
+    const isNew = ({ kind, value }: SandboxBlock) => !blocks.some((b) => b.kind === kind && b.value === value);
+    this.recentBlocks = [...blocks, ...this.recentBlocks.filter(isNew)].slice(0, 20);
     audit.write({
       type: "sandbox",
       time: new Date().toISOString(),
@@ -628,10 +630,11 @@ export class Gate {
   }
 
   /** The wrapped command of a mapped third-party tool, once it has a result. */
-  finishMapped(callId: string, output: string, failed: boolean): string | undefined {
+  async finishMapped(callId: string, output: string, failed: boolean): Promise<string | undefined> {
     const call = this.calls.get(callId);
     if (!call?.wrapped || !call.shape.shell) return undefined;
     const { command, fs } = call.wrapped;
+    await new Promise((resolve) => setTimeout(resolve, REPORT_DELAY_MS)); // The report can trail the command.
     return this.reportBlocks(callId, call.shape.shell.command, { output, failed, violations: command.violations(), fs });
   }
 

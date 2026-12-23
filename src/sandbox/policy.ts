@@ -27,6 +27,10 @@ export interface FilesystemPolicy {
   denyWrite: SandboxPath[];
   /** The same as patterns, to tell which places a command could reach. */
   patterns: { unreadable: PathPattern[]; readable: PathPattern[]; writable: PathPattern[]; unwritable: PathPattern[] };
+  /** Folders a rule opens that don't exist yet. Linux can only open them once they do. */
+  createFolders: string[];
+  /** Other open places that don't exist yet, which Linux therefore leaves closed. */
+  missing: PathPattern[];
   /** The same in words, for the reviewer and for messages. */
   writable: string[];
   unreadable: string[];
@@ -51,6 +55,8 @@ export function translatePolicy(policy: Policy, options: TranslateOptions): File
     allowWrite: [],
     denyWrite: [],
     patterns: { unreadable: [], readable: [], writable: [], unwritable: [] },
+    createFolders: [],
+    missing: [],
     writable: [],
     unreadable: [],
     notes: [],
@@ -132,11 +138,20 @@ function translateWrites(policy: Policy, options: TranslateOptions, result: File
       : unsupportedWildcard(pattern, options, "write");
     if (problem) {
       result.notes.push(`write "${pattern.source}": ${action} ${problem}, so bash cannot write there`);
-    } else {
-      result.allowWrite.push(...toEntries(pattern, options, policy.context.cwd));
-      result.patterns.writable.push(pattern);
-      result.writable.push(pattern.source);
+      continue;
     }
+    if (options.platform === "linux" && !pattern.variants.some((v) => existsSync(`/${v.join("/")}`))) {
+      // `~/.npm/` with the slash says it is a folder, so it can be made. A bare
+      // name could be either.
+      if (/\/(\*\*)?$/.test(pattern.source)) {
+        result.createFolders.push(`/${(pattern.variants.at(-1) as string[]).join("/")}`);
+      } else if (!openRoots.some((root) => coversPattern(root, pattern))) {
+        result.missing.push(pattern);
+      }
+    }
+    result.allowWrite.push(...toEntries(pattern, options, policy.context.cwd));
+    result.patterns.writable.push(pattern);
+    result.writable.push(pattern.source);
   }
   const extra = (options.closedPaths ?? []).map((path) => parsePathPattern(path, policy.context));
   for (const pattern of [...policy.protectedPaths, ...extra]) {

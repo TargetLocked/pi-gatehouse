@@ -6,7 +6,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -123,6 +123,7 @@ export class SandboxHost implements SandboxRunner {
       allowRead: [],
       allowWrite: [],
       denyWrite: [],
+      createFolders: [],
     });
     try {
       await new Promise<void>((resolve, reject) => {
@@ -149,10 +150,17 @@ export class SandboxHost implements SandboxRunner {
   private async wrapWith(
     manager: Manager,
     command: string,
-    fs: Pick<FilesystemPolicy, "denyRead" | "allowRead" | "allowWrite" | "denyWrite">,
+    fs: Pick<FilesystemPolicy, "denyRead" | "allowRead" | "allowWrite" | "denyWrite" | "createFolders">,
     options: { shell?: string; signal?: AbortSignal } = {},
   ): Promise<WrappedCommand> {
     const id = `gatehouse-${randomBytes(16).toString("base64url")}`;
+    for (const folder of fs.createFolders) {
+      try {
+        mkdirSync(folder, { recursive: true });
+      } catch {
+        // Then it stays closed, and a command that needs it says so.
+      }
+    }
     const scratch = this.scratchDir;
     const setup = scratch ? `export TMPDIR=${quote(scratch)}\n` : "";
     const wrapped = await manager.wrapWithSandbox(
