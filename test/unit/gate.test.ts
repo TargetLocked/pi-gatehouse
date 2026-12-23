@@ -194,6 +194,13 @@ describe("answers that last", () => {
     expect(t.gate.approveLast().ok).toBe(false);
   });
 
+  it("explains which rule applies, for tools and for bash", () => {
+    const { gate } = setup({ config: rules(rule("read", "~/secret", "deny"), rule("hosts", "a.com", "allow")) });
+    expect(gate.explainRule({ surface: "read", pattern: "secret/x" })).toMatch(/read "~\/secret": deny \(global\)[\s\S]*bash cannot read it/);
+    expect(gate.explainRule({ surface: "hosts", pattern: "a.com" })).toContain("bash can reach it");
+    expect(gate.explainRule({ surface: "write", pattern: "new.txt" })).toMatch(/no rule matches[\s\S]*bash can write it/);
+  });
+
   it("never offers to open the protected files", () => {
     const { gate, cwd } = setup();
     expect(gate.checkRule({ surface: "write", pattern: join(cwd, ".pi/gatehouse.json") })).toMatch(/stay closed/);

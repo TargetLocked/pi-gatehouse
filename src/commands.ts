@@ -30,6 +30,7 @@ const MODES: Record<Mode, string> = {
 const SUBCOMMANDS: Record<string, string> = {
   status: "what is active, and what the sandbox blocked lately",
   allow: "allow host|read|write|tool <name or path> [always]",
+  check: "check host|read|write|tool <name or path>: which rule applies",
   approve: "let the last denied call through once",
   "mode normal": MODES.normal,
   "mode prompt": MODES.prompt,
@@ -39,7 +40,7 @@ const SUBCOMMANDS: Record<string, string> = {
 
 export function registerCommands(pi: ExtensionAPI, options: CommandOptions): void {
   pi.registerCommand("gatehouse", {
-    description: "Permissions: status, allow, approve, mode, test",
+    description: "Permissions: status, allow, check, approve, mode, test",
     getArgumentCompletions: (prefix) => {
       const typed = prefix.trimStart();
       const blocked = typed.startsWith("allow ") ? [...offersOf(options.recentBlocks()).keys()] : [];
@@ -59,6 +60,12 @@ export function registerCommands(pi: ExtensionAPI, options: CommandOptions): voi
           return ctx.ui.notify(await statusText(ctx, options), "info");
         case "allow":
           return allow(rest, ctx);
+        case "check": {
+          const surface = KINDS[rest[0] ?? ""];
+          const pattern = rest.slice(1).join(" ");
+          if (!surface || !pattern) return ctx.ui.notify(usage(), "warning");
+          return ctx.ui.notify(options.gate(ctx).explainRule({ surface, pattern }), "info");
+        }
         case "approve":
           return approve(ctx);
         case "mode":

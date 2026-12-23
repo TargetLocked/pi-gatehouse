@@ -26,12 +26,13 @@ import { CircuitBreaker } from "./reviewer/breaker";
 import type { PlannedAction, SandboxView } from "./reviewer/prompt";
 import type { ModelRegistryLike, Reviewer, ReviewResult } from "./reviewer/review";
 import { collectTranscript } from "./reviewer/transcript";
-import { formatHost, type HostTarget } from "./rules/hosts";
+import { formatHost, type HostTarget, hostOfUrl } from "./rules/hosts";
+import { realPath } from "./rules/paths";
 import { actionOf, describeRule, Policy } from "./rules/policy";
 import { explainBlocks, findBlocks, HOST_REASON, isRelevant } from "./sandbox/blocks";
 import { ignoreFile, ownIgnoreRules, placeholders } from "./sandbox/git";
 import type { HostVerdict, WrappedCommand } from "./sandbox/host";
-import { type FilesystemPolicy, findGitFolders, gitCodePaths, translatePolicy } from "./sandbox/policy";
+import { canWrite, type FilesystemPolicy, findGitFolders, gitCodePaths, isHidden, translatePolicy } from "./sandbox/policy";
 import { filterFind, filterGrep } from "./search";
 import type { Role, SharedState } from "./shared";
 import { type Action, type DecisionSource, isStricter, type Rule, strictest } from "./types";
@@ -701,6 +702,28 @@ export class Gate {
     return [...this.config.rules, ...this.options.shared.sessionRules].some(
       (rule) => rule.surface === offer.surface && rule.pattern === offer.pattern && rule.action === action,
     );
+  }
+
+  /** What the rules say about one place, host or tool, in words. Nothing runs. */
+  explainRule({ surface, pattern }: RuleOffer): string {
+    const { cwd } = this.options.ctx;
+    const place = surface === "read" || surface === "write" ? resolveToolPath(pattern, cwd) : pattern;
+    let rule: Rule | undefined;
+    let inBash = "";
+    if (surface === "tools") rule = this.policy.tool(place);
+    else if (surface === "hosts") {
+      const host = hostOfUrl(place);
+      if (!host) return `"${place}" is not a host.`;
+      rule = this.policy.host(host);
+      inBash = rule?.action === "allow" ? "bash can reach it" : "bash cannot reach it";
+    } else {
+      rule = this.policy.path(surface, place).rule;
+      const fs = this.filesystem();
+      const open = surface === "read" ? !isHidden(fs, realPath(place)) : canWrite(fs, realPath(place));
+      inBash = `bash ${open ? "can" : "cannot"} ${surface} it`;
+    }
+    const said = rule ? describeRule(rule) : "no rule matches, so the tool's rule or the reviewer decides";
+    return `${surface} ${place}\n  ${said}${inBash ? `\n  In the sandbox, ${inBash}.` : ""}`;
   }
 
   get files(): { global: string; project: string } {

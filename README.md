@@ -123,6 +123,7 @@ What you type yourself with `!` runs as before, without the sandbox.
 |---|---|
 | `/gatehouse` | What is active, session rules, and what the sandbox blocked lately |
 | `/gatehouse allow host\|read\|write\|tool <what> [always]` | Add a rule for this session or for good. Without arguments, pick from what was blocked. |
+| `/gatehouse check host\|read\|write\|tool <what>` | Show which rule applies, without running anything |
 | `/gatehouse approve` | Let the last denied call through once |
 | `/gatehouse mode prompt\|normal\|off` | Ask you instead of deciding alone, or switch everything off for this session |
 | `/gatehouse test` | Try the reviewer and the sandbox |
