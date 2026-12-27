@@ -38,10 +38,10 @@ Your config is `~/.pi/agent/extensions/pi-gatehouse/config.json`. [config.exampl
 ```jsonc
 {
   "rules": {
-    "tools": { "bash": "ask", "mcp__github__*": "ask" },
-    "read":  { "~/.ssh": "deny" },
-    "write": { "./migrations": "ask", "~/.npm/": "allow" },
-    "hosts": { "registry.npmjs.org": "allow", "*.internal.example": "deny" }
+    "tools": { "ask": ["bash", "mcp__github__*"] },
+    "read":  { "deny": ["~/.ssh", "~/.aws"] },
+    "write": { "allow": ["~/.npm/"], "ask": ["./migrations"] },
+    "hosts": { "allow": ["registry.npmjs.org"], "deny": ["*.internal.example"] }
   }
 }
 ```
@@ -52,11 +52,13 @@ If your config can't be read, every call asks until you fix it. Pi shows the err
 
 ### Rules
 
+`tools`, `read`, `write` and `hosts` each take the lists `allow`, `auto`, `ask` and `deny`.
+
 - **Paths** name a place and cover everything beneath it. `./` is the project, `~` your home, `**/` anywhere. `*` and `?` match within one name.
 - **Hosts** are `example.com`, `*.example.com` (its subdomains) or `*`, with an optional `:port`. A `*` never covers this machine itself. Name `localhost` or `127.0.0.1` to open it.
 - **Tools** are names, with `*` and `?`.
 
-The more specific rule wins, wherever it stands in the file. When neither is more specific, the stricter one wins. When a call has several parts, such as a tool and two paths, the strictest answer counts. A path without a rule goes by its tool's rule.
+The more specific rule wins, whichever list it is in and wherever it stands. When neither is more specific, the stricter one wins. When a call has several parts, such as a tool and two paths, the strictest answer counts. A path without a rule goes by its tool's rule.
 
 Links are followed: a link in the project that leads elsewhere is judged by where it leads.
 
@@ -158,7 +160,7 @@ If a job will need something that asks, allow it before you leave. The mode last
 
 A tool with a mapped `command` gets a sandboxed command line. A tool that seems to take a shell command and isn't mapped asks you each time.
 
-Tools that run their commands through Pi's `bash`, such as [pi-background](https://github.com/Pringled/pi-extensions/tree/main/packages/pi-background), need no mapping. Allow the tool itself (`"bg_run": "allow"`), and its commands are checked and sandboxed as `bash` calls.
+Tools that run their commands through Pi's `bash`, such as [pi-background](https://github.com/Pringled/pi-extensions/tree/main/packages/pi-background), need no mapping. Allow the tool itself (`"tools": { "allow": ["bg_run"] }`), and its commands are checked and sandboxed as `bash` calls.
 
 An MCP server or an extension is a program of its own, and the sandbox covers only the commands it hands over. To confine a whole MCP server, start it with sandbox-runtime's `srt` command.
 

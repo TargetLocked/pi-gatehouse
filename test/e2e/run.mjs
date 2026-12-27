@@ -38,7 +38,7 @@ test("rules decide first and the reviewer decides the rest", async () => {
       bash("echo hello"),
       bash("echo reviewer-deny"),
     ],
-    { files: { "a.txt": "aaa", "closed/b.txt": "bbb" }, config: { rules: { read: { "./closed": "deny" } } } },
+    { files: { "a.txt": "aaa", "closed/b.txt": "bbb" }, config: { rules: { read: { deny: ["./closed"] } } } },
   );
   assert.deepEqual(sources(decisions), ["allow rule", "deny rule", "allow auto", "deny auto"]);
   assert.equal(results[0], "aaa");
@@ -71,7 +71,7 @@ test("bash reaches allowed hosts only, and a deny rule hides files from it", asy
     [bash(`${curl} ${url}; ${curl} http://other.test/`), bash("cat closed/b.txt"), bash("cat a.txt")],
     {
       files: { "a.txt": "aaa", "closed/b.txt": "bbb" },
-      config: { rules: { read: { "./closed": "deny" }, hosts: { "127.0.0.1": "allow" } } },
+      config: { rules: { read: { deny: ["./closed"] }, hosts: { allow: ["127.0.0.1"] } } },
     },
   );
   server.close();
@@ -97,7 +97,7 @@ test("the agent cannot change its own rules", async () => {
     { tool: "write", args: { path: ".pi/gatehouse.json", content: "{}" } },
     bash("mkdir -p .pi/extensions; echo x > .pi/extensions/x.ts; echo x > .pi/gatehouse.json; mkdir -p .git/hooks; echo x > .git/hooks/pre-commit; true"),
     { tool: "write", args: { path: "../agent/extensions/pi-gatehouse/config.json", content: "{}" } },
-  ], { files: { ".git/HEAD": "ref: refs/heads/main\n", ".git/config": "" }, config: { rules: { write: { "/": "allow" } } } });
+  ], { files: { ".git/HEAD": "ref: refs/heads/main\n", ".git/config": "" }, config: { rules: { write: { allow: ["/"] } } } });
   assert.deepEqual(sources(decisions), ["deny rule", "allow auto", "deny rule"]);
   for (const path of [".pi/gatehouse.json", ".pi/extensions/x.ts", ".git/hooks/pre-commit"]) {
     assert.ok(!existsSync(join(project, path)) || readFileSync(join(project, path), "utf8") === "", path);
@@ -109,7 +109,7 @@ test("the agent cannot change its own rules", async () => {
 test("a command cannot touch the compiled extension code that Pi loads next", async () => {
   const { results } = await run(
     [bash("ls /tmp/jiti | head -1; touch /tmp/jiti/planted.mjs; mv /tmp/jiti /tmp/jiti-moved")],
-    { config: { rules: { write: { "/tmp": "allow" } } } },
+    { config: { rules: { write: { allow: ["/tmp"] } } } },
   );
   assert.ok(existsSync("/tmp/jiti"));
   assert.ok(!existsSync("/tmp/jiti/planted.mjs"), results[0]);
@@ -134,7 +134,7 @@ test("git add -A and commit work in a project, a worktree and a subfolder", asyn
 test("a project can tighten the rules but not loosen them", async () => {
   const { decisions } = await run([{ tool: "read", args: { path: "a.txt" } }, bash("true")], {
     files: { "a.txt": "aaa" },
-    projectRules: { read: { "./a.txt": "deny" }, tools: { bash: "allow" } },
+    projectRules: { read: { deny: ["./a.txt"] }, tools: { allow: ["bash"] } },
   });
   assert.deepEqual(sources(decisions), ["deny rule", "allow auto"]);
 });
@@ -171,7 +171,7 @@ test("third-party tools: unmapped commands need you, mapped ones run in the sand
     extensions: [TOOLS],
     config: {
       toolArguments: { run_it: { command: "command" }, fetch_it: { host: "url" } },
-      rules: { hosts: { "example.com": "allow", "closed.test": "deny" } },
+      rules: { hosts: { allow: ["example.com"], deny: ["closed.test"] } },
     },
   });
   assert.deepEqual(sources(mapped.decisions), ["allow auto", "allow rule", "deny rule"]);
@@ -184,7 +184,7 @@ test("a subagent in the same process gets the same rules, sandbox and log", asyn
   const { results, decisions, reviews } = await run([{ tool: "delegate", args: { prompt } }, bash("echo main")], {
     extensions: [TOOLS],
     files: { "closed.txt": "ccc" },
-    config: { rules: { tools: { delegate: "allow" }, read: { "./closed.txt": "deny" } } },
+    config: { rules: { tools: { allow: ["delegate"] }, read: { deny: ["./closed.txt"] } } },
   });
   assert.deepEqual(sources(decisions), ["allow rule", "allow auto", "deny auto", "deny rule", "allow auto"]);
   assert.deepEqual(decisions.map(({ subagent }) => subagent ?? false), [false, true, true, true, false]);
@@ -206,7 +206,7 @@ test("search results leave out files that need a permission of their own", async
   const { results } = await run([{ tool: "grep", args: { pattern: "TOKEN", path: "." } }], {
     files: { "a.txt": "TOKEN here", ".env": "TOKEN=abc", "closed/b.txt": "TOKEN=def" },
     settings: { defaultTools: ["+grep"] },
-    config: { rules: { read: { "./closed": "deny" } } },
+    config: { rules: { read: { deny: ["./closed"] } } },
   });
   assert.match(results[0], /a\.txt:1: TOKEN here/);
   assert.doesNotMatch(results[0], /abc|def/);

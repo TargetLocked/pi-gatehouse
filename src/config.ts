@@ -12,9 +12,19 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
-import { applyEdits, modify, type ParseError, parse, printParseErrorCode } from "jsonc-parser";
+import {
+  applyEdits,
+  createScanner,
+  findNodeAtLocation,
+  modify,
+  type Node,
+  type ParseError,
+  parse,
+  parseTree,
+  printParseErrorCode,
+} from "jsonc-parser";
 
-import { type Action, ACTIONS, isAction, type Rule, SURFACES, type Surface } from "./types";
+import { type Action, ACTIONS, isAction, type Rule, strictest, SURFACES, type Surface } from "./types";
 
 export const EXTENSION_ID = "pi-gatehouse";
 
@@ -174,24 +184,31 @@ function readGlobal(value: unknown, config: GatehouseConfig, reader: Reader): vo
   }
 }
 
+/** `rules.<surface>.<action>` is a list of patterns. What is written differently asks, or keeps its `deny`. */
 function readRules(value: unknown, origin: "global" | "project", file: string, reader: Reader): Rule[] {
   const rules: Rule[] = [];
-  for (const [surface, entries] of Object.entries(reader.object(value, "rules") ?? {})) {
+  const names = ACTIONS.join(", ");
+  for (const [surface, lists] of Object.entries(reader.object(value, "rules") ?? {})) {
     if (!(SURFACES as readonly string[]).includes(surface)) {
       reader.unknown(`rules.${surface}`);
       continue;
     }
-    for (const [pattern, action] of Object.entries(reader.object(entries, `rules.${surface}`) ?? {})) {
-      if (!isAction(action)) {
-        reader.issue(`rules.${surface} "${pattern}" must be one of ${ACTIONS.join(", ")}; using "ask"`);
+    const add = (pattern: string, action: Action) =>
+      rules.push({ surface: surface as Surface, pattern, action, origin, file });
+    for (const [key, entry] of Object.entries(reader.object(lists, `rules.${surface}`) ?? {})) {
+      const name = `rules.${surface}.${key}`;
+      if (!isAction(key) && !Array.isArray(entry)) {
+        // A pattern with its action, as in `"~/.ssh": "deny"`.
+        const action = strictest("ask", isAction(entry) ? entry : "ask");
+        reader.issue(`rules.${surface} "${key}" must be in one of the lists ${names}; using "${action}"`);
+        add(key, action);
+        continue;
       }
-      rules.push({
-        surface: surface as Surface,
-        pattern,
-        action: isAction(action) ? action : "ask",
-        origin,
-        file,
-      });
+      if (!isAction(key)) reader.issue(`${name} must be one of ${names}; using "ask"`);
+      for (const pattern of typeof entry === "string" ? [entry] : Array.isArray(entry) ? entry : [undefined]) {
+        if (typeof pattern === "string") add(pattern, isAction(key) ? key : "ask");
+        else reader.issue(`${name} must be a list of patterns`);
+      }
     }
   }
   return rules;
@@ -328,19 +345,58 @@ function readJsonc(file: string, issues: string[]): { value?: unknown; broken?: 
   }
 }
 
-/** Write one rule into your config file, keeping its comments and layout. */
+/** Put one rule into its list in your config file, and out of the others, keeping comments and layout. */
 export function saveRule(file: string, surface: Surface, pattern: string, action: Action): void {
-  const text = existsSync(file) ? readFileSync(file, "utf8") : "{}\n";
+  let text = existsSync(file) ? readFileSync(file, "utf8") : "{}\n";
   const errors: ParseError[] = [];
-  parse(text, errors, { allowTrailingComma: true });
+  const root = parse(text, errors, { allowTrailingComma: true });
   if (errors.length) throw new Error(`${file} has a syntax error, so the rule was not saved`);
-  const edits = modify(text, ["rules", surface, pattern], action, {
-    formattingOptions: { insertSpaces: true, tabSize: 2 },
-  });
+  const set = (path: (string | number)[], value: unknown, isArrayInsertion = false) => {
+    const formattingOptions = { insertSpaces: true, tabSize: 2 };
+    text = applyEdits(text, modify(text, ["rules", surface, ...path], value, { formattingOptions, isArrayInsertion }));
+  };
+  const remove = (...path: (string | number)[]) => {
+    const tree = parseTree(text, [], { allowTrailingComma: true });
+    const node = tree && findNodeAtLocation(tree, ["rules", surface, ...path]);
+    // The node of a setting is its value. The parent has the name as well.
+    if (node?.parent) text = cut(text, typeof path.at(-1) === "string" ? node.parent : node);
+  };
+
+  // The stricter of two lists would win, so the pattern must not stay in another one.
+  const lists: Record<string, unknown> = root?.rules?.[surface] ?? {};
+  for (const [key, entry] of Object.entries(lists)) {
+    if (key === action) continue;
+    if (Array.isArray(entry)) {
+      for (let i = entry.length - 1; i >= 0; i--) if (entry[i] === pattern) remove(key, i);
+    } else if (entry === pattern || (key === pattern && !isAction(key))) {
+      remove(key);
+    }
+  }
+  const own = lists[action];
+  if (!Array.isArray(own)) set([action], typeof own === "string" && own !== pattern ? [own, pattern] : [pattern]);
+  else if (!own.includes(pattern)) set([action, own.length], pattern, true);
+
   mkdirSync(dirname(file), { recursive: true });
   const temporary = `${file}.${process.pid}.tmp`;
-  writeFileSync(temporary, applyEdits(text, edits));
+  writeFileSync(temporary, text);
   renameSync(temporary, file);
+}
+
+/**
+ * Take a list item or a setting out of the text, with the comma after it.
+ * jsonc-parser's own removal breaks the file for the last item of a list on
+ * one line, and drops the comments next to it.
+ */
+function cut(text: string, { offset, length }: Node): string {
+  const scanner = createScanner(text, true);
+  scanner.setPosition(offset + length);
+  scanner.scan();
+  const before = text.slice(0, offset);
+  const after = text.slice(text[scanner.getTokenOffset()] === "," ? scanner.getPosition() : offset + length);
+  const ownLine = /(^|\n)[ \t]*$/.test(before) && /^[ \t]*(\r?\n|$)/.test(after);
+  return ownLine
+    ? before.replace(/[ \t]*$/, "") + after.replace(/^[ \t]*\r?\n?/, "")
+    : before + after.replace(/^[ \t]+/, "");
 }
 
 function resolveFrom(base: string, path: string): string {
