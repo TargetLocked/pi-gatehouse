@@ -95,7 +95,7 @@ export function coversHost(outer: HostPattern, inner: HostPattern): boolean {
 /**
  * This machine and its neighbours: loopback, link-local (which includes cloud
  * metadata services) and unspecified addresses. A wildcard allow rule never
- * reaches these, so `"*": "allow"` does not open local services.
+ * reaches these, so `"allow": ["*"]` does not open local services.
  */
 export function isLocalHost(host: string): boolean {
   const name = canonicalHost(host);

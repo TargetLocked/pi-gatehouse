@@ -55,16 +55,9 @@ describe("loadConfig", () => {
   });
 
   it("falls back to ask for an unknown list, and names what it does not know", () => {
-    const { config, issues } = setup(`{ "rules": { "tools": { "denny": ["x"], "ask": ["y", 1], "deny": {} }, "bash": {} }, "sandbx": {}, "sandbox": { "runtime": { "network": {} } } }`).load();
+    const { config, issues } = setup(`{ "rules": { "tools": { "denny": ["x"], "ask": ["y", 1], "deny": {}, "z": "deny" }, "bash": {} }, "sandbx": {}, "sandbox": { "runtime": { "network": {} } } }`).load();
     expect(config.rules).toMatchObject([{ pattern: "x", action: "ask" }, { pattern: "y", action: "ask" }]);
-    expect(issues).toHaveLength(6);
-  });
-
-  it("never loosens a pattern that carries its action, and says where it belongs", () => {
-    const { config, issues } = setup(`{ "rules": { "read": { "~/.ssh": "deny", "~/notes": "allow", "~/x": "yes" } } }`).load();
-    expect(config.rules.map(({ pattern, action }) => [pattern, action])).toEqual([["~/.ssh", "deny"], ["~/notes", "ask"], ["~/x", "ask"]]);
-    expect(issues).toHaveLength(3);
-    expect(issues[1]).toMatch(/read "~\/notes" must be in one of the lists allow, auto, ask, deny; using "ask"/);
+    expect(issues).toHaveLength(7);
   });
 
   it("ships an example that reads without a problem", () => {
@@ -107,7 +100,6 @@ describe("saveRule", () => {
       "ask": ["c.com", "x.com"],
       "denny": ["x.com"],
       "deny": "x.com",
-      "x.com": "deny",
     },
   },
 }`);

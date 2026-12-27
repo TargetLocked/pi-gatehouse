@@ -24,7 +24,7 @@ import {
   printParseErrorCode,
 } from "jsonc-parser";
 
-import { type Action, ACTIONS, isAction, type Rule, strictest, SURFACES, type Surface } from "./types";
+import { type Action, ACTIONS, isAction, type Rule, SURFACES, type Surface } from "./types";
 
 export const EXTENSION_ID = "pi-gatehouse";
 
@@ -184,10 +184,9 @@ function readGlobal(value: unknown, config: GatehouseConfig, reader: Reader): vo
   }
 }
 
-/** `rules.<surface>.<action>` is a list of patterns. What is written differently asks, or keeps its `deny`. */
+/** `rules.<surface>.<action>` is a list of patterns. A list with an unknown name asks. */
 function readRules(value: unknown, origin: "global" | "project", file: string, reader: Reader): Rule[] {
   const rules: Rule[] = [];
-  const names = ACTIONS.join(", ");
   for (const [surface, lists] of Object.entries(reader.object(value, "rules") ?? {})) {
     if (!(SURFACES as readonly string[]).includes(surface)) {
       reader.unknown(`rules.${surface}`);
@@ -198,13 +197,10 @@ function readRules(value: unknown, origin: "global" | "project", file: string, r
     for (const [key, entry] of Object.entries(reader.object(lists, `rules.${surface}`) ?? {})) {
       const name = `rules.${surface}.${key}`;
       if (!isAction(key) && !Array.isArray(entry)) {
-        // A pattern with its action, as in `"~/.ssh": "deny"`.
-        const action = strictest("ask", isAction(entry) ? entry : "ask");
-        reader.issue(`rules.${surface} "${key}" must be in one of the lists ${names}; using "${action}"`);
-        add(key, action);
+        reader.unknown(name);
         continue;
       }
-      if (!isAction(key)) reader.issue(`${name} must be one of ${names}; using "ask"`);
+      if (!isAction(key)) reader.issue(`${name} must be one of ${ACTIONS.join(", ")}; using "ask"`);
       for (const pattern of typeof entry === "string" ? [entry] : Array.isArray(entry) ? entry : [undefined]) {
         if (typeof pattern === "string") add(pattern, isAction(key) ? key : "ask");
         else reader.issue(`${name} must be a list of patterns`);
@@ -368,7 +364,7 @@ export function saveRule(file: string, surface: Surface, pattern: string, action
     if (key === action) continue;
     if (Array.isArray(entry)) {
       for (let i = entry.length - 1; i >= 0; i--) if (entry[i] === pattern) remove(key, i);
-    } else if (entry === pattern || (key === pattern && !isAction(key))) {
+    } else if (entry === pattern) {
       remove(key);
     }
   }
