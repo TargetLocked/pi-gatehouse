@@ -154,6 +154,55 @@ describe("who decides", () => {
     expect((await t.call("y", {})).record).toMatchObject({ decision: "allow", source: "off" });
   });
 
+  it("denies at once what would ask you in unattended mode, and decides the rest as usual", async () => {
+    const t = setup({
+      config: rules(rule("tools", "ask", "ask"), rule("tools", "ok", "allow"), rule("tools", "no", "deny")),
+      review: ({ action }) => (JSON.stringify(action).includes("bad") ? "fail" : "allow"),
+    });
+    t.shared.mode = "unattended";
+    const denied = await t.call("ask", {});
+    expect(denied).toMatchObject({ blocked: true, terminate: undefined, record: { source: "unanswered" } });
+    expect(denied.reason).toMatch(/the user is away[\s\S]*tools "ask": ask[\s\S]*list at the end/);
+    expect(t.reviews).toHaveLength(0);
+    expect((await t.call("bash", { command: "id", unsandboxed: true })).record).toMatchObject({ source: "unanswered" });
+    expect((await t.call("x", { bad: 1 })).record).toMatchObject({ source: "unanswered", review: { failure: "no answer" } });
+    expect((await t.call("x", {})).record).toMatchObject({ decision: "allow", source: "auto" });
+    expect((await t.call("ok", {})).record).toMatchObject({ decision: "allow", source: "rule" });
+    expect((await t.call("no", {})).record).toMatchObject({ decision: "deny", source: "rule" });
+    expect(t.prompts).toHaveLength(0);
+
+    // Back at the screen, what was denied can still be approved.
+    await t.call("ask", { n: 1 });
+    t.shared.mode = "normal";
+    expect(t.gate.approveLast().ok).toBe(true);
+    expect((await t.call("ask", { n: 1 })).record).toMatchObject({ decision: "allow", source: "manual" });
+    await t.call("ask", { n: 2 });
+    expect(t.prompts).toHaveLength(1);
+  });
+
+  it("tells the agent that nobody is there in unattended mode", () => {
+    const { gate, shared } = setup();
+    expect(gate.describeLimits()).toMatch(/unsandboxed: true/);
+    expect(gate.describeLimits()).not.toMatch(/away/);
+    shared.mode = "unattended";
+    expect(gate.describeLimits()).toMatch(/The user is away/);
+    expect(gate.describeLimits()).not.toMatch(/unsandboxed: true/);
+  });
+
+  it("keeps an unattended job going until twenty calls in a row are denied", async () => {
+    const t = setup({ config: rules(rule("tools", "ask", "ask"), rule("tools", "ok", "allow")), review: () => "deny" });
+    t.shared.mode = "unattended";
+    const run = async (n: number) => {
+      const stops = [];
+      for (let i = 0; i < n; i++) stops.push((await t.call(i % 2 ? "x" : "ask", { i })).terminate ?? false);
+      return stops;
+    };
+    expect(await run(19)).not.toContain(true);
+    await t.call("ok", {});
+    expect((await run(20)).indexOf(true)).toBe(19);
+    expect(t.prompts).toHaveLength(0);
+  });
+
   it("stops a run of denials: you decide next, or the agent has to stop", async () => {
     const t = setup({ review: () => "deny" });
     for (let i = 0; i < 3; i++) expect((await t.call("x", { i })).record).toMatchObject({ source: "auto" });

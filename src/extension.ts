@@ -11,6 +11,7 @@ import { Gate } from "./gate";
 import { loadBundledPrompts } from "./reviewer/prompt";
 import { type CompleteFn, Reviewer } from "./reviewer/review";
 import { type SharedState, sharedState } from "./shared";
+import type { Mode } from "./types";
 
 export interface ExtensionOptions {
   complete: CompleteFn;
@@ -18,6 +19,12 @@ export interface ExtensionOptions {
 }
 
 const STATUS_KEY = "gatehouse";
+const MODE_STATUS: Record<Mode, string | undefined> = {
+  normal: undefined,
+  prompt: "gatehouse asks for everything",
+  unattended: "gatehouse unattended",
+  off: "gatehouse off",
+};
 
 export function createGatehouse(pi: ExtensionAPI, options: ExtensionOptions): void {
   const agentDir = options.agentDir ?? getAgentDir();
@@ -69,9 +76,9 @@ export function createGatehouse(pi: ExtensionAPI, options: ExtensionOptions): vo
     if (!ctx.hasUI || !shared) return;
     const { mode, sandbox } = shared;
     const parts = [
-      ...(mode === "normal" ? [] : [mode === "off" ? "gatehouse off" : "gatehouse asks for everything"]),
-      ...(sandbox.status.state === "unavailable" && gate?.config.sandbox.enabled ? ["no sandbox"] : []),
-    ];
+      MODE_STATUS[mode],
+      sandbox.status.state === "unavailable" && gate?.config.sandbox.enabled ? "no sandbox" : undefined,
+    ].filter(Boolean);
     ctx.ui.setStatus(STATUS_KEY, parts.length ? ctx.ui.theme.fg("warning", parts.join(", ")) : undefined);
   }
 

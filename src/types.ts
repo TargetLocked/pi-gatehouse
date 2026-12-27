@@ -38,4 +38,4 @@ export interface Rule {
 export type DecisionSource = "rule" | "auto" | "manual" | "sandbox" | "unanswered" | "off";
 
 /** The session-wide switch. */
-export type Mode = "normal" | "prompt" | "off";
+export type Mode = "normal" | "prompt" | "unattended" | "off";

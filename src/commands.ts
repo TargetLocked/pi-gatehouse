@@ -25,6 +25,7 @@ const KINDS: Record<string, Surface> = { host: "hosts", read: "read", write: "wr
 const MODES: Record<Mode, string> = {
   normal: "Rules first, the reviewer decides the rest.",
   prompt: "Everything the reviewer would decide alone comes to you, with its advice.",
+  unattended: "Rules and the reviewer decide as usual. What would ask you is denied at once.",
   off: "No rules, no reviewer and no sandbox until you switch back or the session ends.",
 };
 const SUBCOMMANDS: Record<string, string> = {
@@ -34,6 +35,7 @@ const SUBCOMMANDS: Record<string, string> = {
   approve: "let the last denied call through once",
   "mode normal": MODES.normal,
   "mode prompt": MODES.prompt,
+  "mode unattended": MODES.unattended,
   "mode off": MODES.off,
   test: "try the reviewer and the sandbox",
 };
@@ -134,9 +136,11 @@ export function registerCommands(pi: ExtensionAPI, options: CommandOptions): voi
       if (!mode) return;
     }
     if (!(mode in MODES)) return ctx.ui.notify(usage(), "warning");
+    const back = shared.mode === "unattended" && mode !== "unattended";
+    if (mode !== shared.mode) options.gate(ctx).breaker.reset();
     shared.mode = mode;
     options.showStatus(ctx);
-    ctx.ui.notify(`Mode ${mode}. ${MODES[mode]}`, mode === "off" ? "warning" : "info");
+    ctx.ui.notify(`Mode ${mode}. ${MODES[mode]}${back ? " /audit shows what was denied meanwhile." : ""}`, mode === "off" ? "warning" : "info");
   }
 
   async function test(ctx: ExtensionCommandContext): Promise<void> {
@@ -227,7 +231,7 @@ async function statusText(ctx: ExtensionCommandContext, options: CommandOptions)
     `Project rules: ${gate.files.project}`,
     `Audit log: ${gate.config.audit.enabled ? options.audit().file : "turned off"}`,
   ];
-  if (gate.breaker.open) lines.push("The reviewer denied several calls in a row, so it asks you until you answer or send a message.");
+  if (gate.breaker.open && shared.mode !== "unattended") lines.push("The reviewer denied several calls in a row, so it asks you until you answer or send a message.");
   if (shared.sessionRules.length) {
     lines.push("Rules for this session:", ...shared.sessionRules.map((r) => `  ${r.surface} "${r.pattern}": ${r.action}`));
   }

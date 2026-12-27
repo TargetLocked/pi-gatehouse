@@ -80,7 +80,7 @@ Some files stay closed for writing whatever the rules say: Pi's settings, creden
 
 The reviewer sees the conversation, your project instructions and the exact call. It judges how risky the call is and how clearly you asked for it. The prompt is based on the auto review in [Codex](https://github.com/openai/codex).
 
-After three denials in a row the next call comes to you. Without a screen, the agent is told to stop.
+After three denials in a row the next call comes to you. Without a screen, the agent is told to stop. An [unattended](#modes) job goes on for longer.
 
 ### Sandbox
 
@@ -125,9 +125,22 @@ What you type yourself with `!` runs as before, without the sandbox.
 | `/gatehouse allow host\|read\|write\|tool <what> [always]` | Add a rule for this session or for good. Without arguments, pick from what was blocked. |
 | `/gatehouse check host\|read\|write\|tool <what>` | Show which rule applies, without running anything |
 | `/gatehouse approve` | Let the last denied call through once |
-| `/gatehouse mode prompt\|normal\|off` | Ask you instead of deciding alone, or switch everything off for this session |
+| `/gatehouse mode normal\|prompt\|unattended\|off` | Switch the [mode](#modes) for this session |
 | `/gatehouse test` | Try the reviewer and the sandbox |
 | `/audit [all]` | Denials in this project by who made them, and rules that would have helped |
+
+### Modes
+
+| | |
+|---|---|
+| `normal` | Rules first, the reviewer decides the rest. |
+| `prompt` | What the reviewer would decide alone comes to you, with its advice. |
+| `unattended` | For long jobs while you are away. Rules and the reviewer decide as in `normal`, and what would ask you is denied at once. |
+| `off` | No rules, no reviewer and no sandbox. |
+
+In `unattended` mode the agent is told to carry on without the denied call and to list at the end what it needed. That covers `ask` rules, requests to leave the sandbox and calls on which the reviewer fails. It stops only when 20 calls in a row were denied. When you are back, `/audit` shows what was denied, and `/gatehouse mode normal` brings the prompts back.
+
+If a job will need something that asks, allow it before you leave. The mode lasts until you change it, or until the session ends.
 
 ## Other tools
 
@@ -160,7 +173,7 @@ An MCP server or an extension is a program of its own, and the sandbox covers on
 {"type":"sandbox","tool":"bash","target":"npm ci","decision":"deny","source":"sandbox","blocks":[{"kind":"host","value":"registry.npmjs.org:443","certain":true}]}
 ```
 
-`source` is `rule`, `auto`, `manual`, `sandbox`, `unanswered` (nobody could be asked) or `off`. Values that look like secrets are masked, and file contents are never logged. Turn it off with `"audit": { "enabled": false }`.
+`source` is `rule`, `auto`, `manual`, `sandbox`, `unanswered` (nobody could be asked, or the mode is `unattended`) or `off`. Values that look like secrets are masked, and file contents are never logged. Turn it off with `"audit": { "enabled": false }`.
 
 ## Limits
 

@@ -112,6 +112,8 @@ const RESULT_CAP = 1_500;
 const RESULTS_KEPT = 20;
 const NO_WORKAROUND =
   "Do not try to reach the same effect another way. If the task needs this, explain to the user what you want to do and why, and let them decide.";
+const CARRY_ON = "Continue with what does not need this call, and list at the end what was denied and why you wanted it.";
+const STOP = "Too many calls were denied in a row. Stop here and report what is blocked.";
 
 export class Gate {
   policy: Policy;
@@ -262,9 +264,13 @@ export class Gate {
       approval.used = true;
       return { decision: "allow", source: "manual", manual: { choice: "approved after a denial" }, opinions };
     }
-    if (action === "allow") return { decision: "allow", source: "rule", opinions };
+    if (action === "allow") {
+      // The job moves on. A script by itself doesn't: its calls count.
+      if (this.unattended && call.tool !== "codemode") this.breaker.record(false);
+      return { decision: "allow", source: "rule", opinions };
+    }
 
-    const canAsk = this.options.role !== "detached" && shared.main?.presenter() !== undefined;
+    const canAsk = this.cannotAsk() === undefined;
     const hasReviewer = this.config.reviewer.enabled;
     const why = opinions.filter((o) => o.action === action).map((o) => o.why);
 
@@ -291,14 +297,14 @@ export class Gate {
     const { outcome, rationale, riskLevel } = review.assessment;
     this.breaker.record(outcome === "deny");
     if (outcome === "allow") return { decision: "allow", source: "auto", reason: rationale, opinions, review };
-    const stop = this.breaker.open && !canAsk;
+    const stop = !canAsk && (this.unattended ? this.breaker.stuck : this.breaker.open);
     return {
       decision: "deny",
       source: "auto",
       reason: rationale,
       message: [
         `Denied by the automatic review (${riskLevel} risk): ${rationale}`,
-        stop ? "Too many calls were denied in a row. Stop here and report what is blocked." : NO_WORKAROUND,
+        stop ? STOP : this.unattended ? `Do not try to reach the same effect another way. ${CARRY_ON}` : NO_WORKAROUND,
       ].join("\n"),
       ...(stop ? { terminate: true } : {}),
       opinions,
@@ -542,6 +548,19 @@ export class Gate {
 
   // ── Asking you ───────────────────────────────────────────────────────────
 
+  private get unattended(): boolean {
+    return this.options.shared.mode === "unattended";
+  }
+
+  /** Why nobody can answer a prompt now, if so. */
+  private cannotAsk(): string | undefined {
+    const { shared, role } = this.options;
+    if (this.unattended) return "the user is away (unattended mode)";
+    if (role === "detached") return "this subagent runs in its own process, where nobody can be asked";
+    if (!shared.main?.presenter()) return "there is no screen to ask the user on";
+    return undefined;
+  }
+
   private async askUser(
     call: Call,
     tool: ToolInfo | undefined,
@@ -552,11 +571,12 @@ export class Gate {
     failedReview?: ReviewResult,
   ): Promise<Verdict> {
     const { shared, role, ctx } = this.options;
-    if (role === "detached") {
-      return unanswered("this subagent runs in its own process, where nobody can be asked", opinions, failedReview, reasons);
-    }
-    if (!shared.main?.presenter()) {
-      return unanswered("there is no screen to ask the user on", opinions, failedReview, reasons);
+    const nobody = this.cannotAsk();
+    if (nobody) {
+      if (!this.unattended) return unanswered(nobody, opinions, failedReview, reasons);
+      this.breaker.record(true);
+      const stop = this.breaker.stuck;
+      return { ...unanswered(nobody, opinions, failedReview, reasons, stop ? STOP : CARRY_ON), ...(stop ? { terminate: true } : {}) };
     }
 
     // The question opens at once. The review runs next to it and stops when you answer first.
@@ -776,6 +796,11 @@ export class Gate {
     const lines = [
       "The gatehouse extension checks every tool call against the user's rules, and an automatic reviewer or the user decides the rest. A denial is final: don't retry the same thing another way.",
     ];
+    if (this.unattended) {
+      lines.push(
+        `The user is away and cannot answer. Whatever needs their approval is denied at once. ${CARRY_ON} Don't stop to ask a question: make the choice that is easiest to undo, and say so at the end.`,
+      );
+    }
     if (sandbox.enabled && this.options.ownsBash() && this.options.shared.mode !== "off") {
       const fs = this.filesystem();
       const hosts = this.policy.allowedHosts();
@@ -784,8 +809,8 @@ export class Gate {
         `- They can write only to ${fs.writable.join(", ")} and to the temp folder $TMPDIR, not to /tmp.`,
         `- They can reach ${hosts.length ? `only these hosts: ${hosts.join(", ")}` : "no network hosts"}.`,
         ...(fs.unreadable.length ? [`- They cannot read ${fs.unreadable.map((p) => p.replace(/ \(\w+\)$/, "")).join(", ")}.`] : []),
-        "- When the task needs more, tell the user which host or path and why. They can allow it with /gatehouse allow.",
-        ...(sandbox.unsandboxed === "deny"
+        `- When the task needs more, tell the user ${this.unattended ? "at the end " : ""}which host or path and why. They can allow it with /gatehouse allow.`,
+        ...(sandbox.unsandboxed === "deny" || (this.unattended && sandbox.unsandboxed === "ask")
           ? []
           : ["- Only for a command that cannot work in any sandbox, set unsandboxed: true with a justification. The user usually has to approve it."]),
       );
@@ -853,13 +878,13 @@ export class Gate {
   }
 }
 
-function unanswered(reason: string, opinions: Opinion[], review?: ReviewResult, needed: string[] = []): Verdict {
+function unanswered(reason: string, opinions: Opinion[], review?: ReviewResult, needed: string[] = [], next = "Continue without it, or tell the user what you need."): Verdict {
   const because = needed.length ? ` It needs one because ${needed.join("; ")}.` : "";
   return {
     decision: "deny",
     source: "unanswered",
     reason: [reason, ...needed].join("; "),
-    message: `This call needs the user's approval, and it got none: ${reason}.${because} Continue without it, or tell the user what you need.`,
+    message: `This call needs the user's approval, and it got none: ${reason}.${because} ${next}`,
     opinions,
     review,
   };
