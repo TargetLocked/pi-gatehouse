@@ -110,6 +110,12 @@ describe("Policy", () => {
     expect(read(p, "/home/me/keys/a.pem")).toBe("deny");
   });
 
+  it("takes the stricter rule when a pattern is in two lists", () => {
+    for (const rules of [[rule("tools", "x", "allow"), rule("tools", "x", "deny")], [rule("tools", "x", "deny"), rule("tools", "x", "allow")]]) {
+      expect(policy(rules).tool("x")?.action).toBe("deny");
+    }
+  });
+
   it("lets your own rules replace the defaults", () => {
     const p = policy([rule("read", "./**", "ask")]);
     expect(read(p, "/work/app/.env")).toBe("ask");

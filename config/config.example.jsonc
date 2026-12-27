@@ -2,42 +2,44 @@
 // Everything here is optional.
 {
   "rules": {
+    // Each of these takes the lists "allow", "auto", "ask" and "deny".
     // allow: runs. deny: never runs. ask: you decide, with the reviewer's advice.
     // auto, or no rule at all: the reviewer decides alone.
     "tools": {
-      // "bash": "ask",
-      // "mcp__github__*": "ask"
+      // "ask": ["bash", "mcp__github__*"]
     },
     // Paths cover everything beneath them. "./" is the project, "~" your home.
-    // bash cannot read what is `ask` or `deny` here.
+    // bash cannot read what is in `ask` or `deny` here.
     "read": {
-      "~/.ssh": "deny",
-      "~/.gnupg": "deny",
-      "~/.aws": "deny",
-      "~/.azure": "deny",
-      "~/.config/gcloud": "deny",
-      "~/.config/gh": "deny",
-      "~/.kube": "deny",
-      "~/.docker/config.json": "deny",
-      "~/.netrc": "deny",
-      "~/.git-credentials": "deny",
-      "~/.npmrc": "ask"
+      "ask": ["~/.npmrc"],
+      "deny": [
+        "~/.ssh",
+        "~/.gnupg",
+        "~/.aws",
+        "~/.azure",
+        "~/.config/gcloud",
+        "~/.config/gh",
+        "~/.kube",
+        "~/.docker/config.json",
+        "~/.netrc",
+        "~/.git-credentials"
+      ]
     },
     // bash can write in the project, in its own $TMPDIR, and where a rule allows it.
     "write": {
       // The slash at the end marks a folder, which is created when missing.
-      "~/.npm/": "allow",
-      "~/.cache/pip/": "allow",
-      "~/.cache/uv/": "allow"
+      "allow": ["~/.npm/", "~/.cache/pip/", "~/.cache/uv/"]
     },
     // bash can reach no host without an allow rule. A host you open can also
     // receive data, so keep the list short.
     "hosts": {
-      "registry.npmjs.org": "allow",
-      "pypi.org": "allow",
-      "files.pythonhosted.org": "allow",
-      "github.com": "allow",
-      "*.githubusercontent.com": "allow"
+      "allow": [
+        "registry.npmjs.org",
+        "pypi.org",
+        "files.pythonhosted.org",
+        "github.com",
+        "*.githubusercontent.com"
+      ]
     }
   },
 

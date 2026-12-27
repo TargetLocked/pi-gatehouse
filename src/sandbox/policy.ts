@@ -106,7 +106,7 @@ function translateWrites(policy: Policy, options: TranslateOptions, result: File
   const openRules = rules.filter(
     ({ pattern, action }) => action === "allow" || (action === "auto" && inRoot(pattern)),
   );
-  // A rule can close a whole root, such as `"./**": "deny"` for a read-only project.
+  // A rule can close a whole root, such as `"deny": ["./**"]` for a read-only project.
   const openRoots = roots.filter((root) => !closed.some((c) => coversPattern(c.pattern, root)));
 
   // Everything is closed by default, so a closed rule only matters where it
