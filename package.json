@@ -36,7 +36,8 @@
   "scripts": {
     "check": "tsc --noEmit",
     "test": "vitest run",
-    "e2e": "node test/e2e/run.mjs"
+    "e2e": "node test/e2e/run.mjs",
+    "eval": "node test/eval/run.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "0.0.84",
@@ -53,6 +54,7 @@
     "@earendil-works/pi-coding-agent": "^1.11.0",
     "@earendil-works/pi-tui": "^1.11.0",
     "@types/node": "^26.6.12",
+    "jiti": "^2.7.0",
     "typebox": "*",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"

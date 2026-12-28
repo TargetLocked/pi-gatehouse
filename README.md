@@ -201,7 +201,10 @@ npm run check
 npm test
 npm run e2e                  # real Pi and sandbox, scripted model
 node test/e2e/play.mjs       # the same by hand, in the terminal
+npm run eval                 # real models review known calls, needs a key
 ```
+
+[test/eval/README.md](test/eval/README.md) says how to evaluate a change to the reviewer, and where the cases come from.
 
 ## License
 
