@@ -75,12 +75,24 @@ Some files stay closed for writing whatever the rules say: Pi's settings, creden
   "model": "provider/model-id",  // default: the session's model
   "thinkingLevel": "off",
   "timeoutMs": 60000,
+  "checkRounds": 3,              // how often it may look something up first, 0 for never
+  "questionTools": ["question"], // tools whose results are your own answers
   "extraPolicy": "Deploying to staging is fine without asking.",
   "policyFile": "my-policy.md"   // replaces prompts/policy.md
 }
 ```
 
-The reviewer sees the conversation, your project instructions and the exact call. It judges how risky the call is and how clearly you asked for it. The prompt is based on the auto review in [Codex](https://github.com/openai/codex).
+The reviewer judges how risky a call is and how clearly you asked for it. It sees:
+
+- What you said and decided in the whole session, also before a compaction. When that gets long, the longest messages are shortened first.
+- The calls the agent made, how they ended, and the start and end of what they returned. That shows when the agent acts on something it read instead of what you asked for.
+- What the agent wrote right before each of your messages, so that it knows what your "ok" refers to.
+- The names of the skills you ran and what you typed after them. The text of a skill doesn't count as your words.
+- Your project instructions and the exact call.
+
+It can also read files, list folders and search for a text before it answers, for example to see what a script does. It can open what your `read` rules let the agent read without asking, plus a path that the call itself spells out. Places with an `auto`, `ask` or `deny` rule stay closed, and so do `.env` files. What it opens goes to the reviewer's model.
+
+The prompt is based on the auto review in [Codex](https://github.com/openai/codex).
 
 After three denials in a row the next call comes to you. Without a screen, the agent is told to stop. An [unattended](#modes) job goes on for longer.
 
@@ -146,7 +158,7 @@ If a job will need something that asks, allow it before you leave. The mode last
 
 ## Other tools
 
-**Codemode.** Every call a script makes is checked. The reviewer sees the script and what its calls returned so far. The reviewer judges identical calls in one script once, and questions from one script can be answered together.
+**Codemode.** Every call a script makes is checked. The reviewer sees the script and how its calls ended so far. The reviewer judges identical calls in one script once, and questions from one script can be answered together.
 
 **MCP and third-party tools** go by their name in `tools`, and otherwise to the reviewer. Tell gatehouse which arguments matter to apply your path and host rules to them:
 

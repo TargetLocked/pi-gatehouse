@@ -6,6 +6,8 @@
  * queue, the sandbox, the rules you added for this session and the mode.
  */
 
+import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+
 import { ApprovalQueue, type Presenter } from "./approval/queue";
 import type { HostTarget } from "./rules/hosts";
 import { HOST_REASON } from "./sandbox/blocks";
@@ -27,15 +29,13 @@ export interface LiveSession {
   id: string;
   role: Role;
   presenter(): Presenter | undefined;
-  /** The conversation, for a subagent's reviews. */
-  messages(): readonly unknown[];
+  /** The whole session path, for a subagent's reviews. */
+  history(): readonly SessionEntry[];
   decideHost(target: HostTarget): HostVerdict;
 }
 
 export interface OneTimeApproval {
   key: string;
-  /** What was approved, in words, for the reviewer. */
-  summary: string;
   used: boolean;
 }
 

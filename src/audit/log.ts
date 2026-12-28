@@ -29,6 +29,8 @@ export interface ReviewRecord {
   authorization?: UserAuthorization;
   reason?: string;
   model?: string;
+  /** What the reviewer looked up first. */
+  checks?: string[];
   ms?: number;
   failure?: string;
 }

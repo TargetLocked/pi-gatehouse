@@ -10,6 +10,7 @@ import { auditFile, loadConfig } from "./config";
 import { Gate } from "./gate";
 import { loadBundledPrompts } from "./reviewer/prompt";
 import { type CompleteFn, Reviewer } from "./reviewer/review";
+import { DECISION_ENTRY } from "./reviewer/transcript";
 import { type SharedState, sharedState } from "./shared";
 import type { Mode } from "./types";
 
@@ -58,6 +59,7 @@ export function createGatehouse(pi: ExtensionAPI, options: ExtensionOptions): vo
       audit,
       tools: () => pi.getAllTools(),
       ownsBash: () => isGatedBash(pi.getAllTools().find(({ name }) => name === "bash")),
+      recordDecision: (decision) => pi.appendEntry(DECISION_ENTRY, decision),
       onUsage: ({ provider, model, usage }) => pi.appendUsage({ kind: "gatehouse", provider, model, usage, note: "review" }),
     });
     gate = created;
@@ -66,7 +68,7 @@ export function createGatehouse(pi: ExtensionAPI, options: ExtensionOptions): vo
       id: sessionId,
       role,
       presenter: () => present,
-      messages: () => ctx.sessionManager.buildSessionProjection().messages,
+      history: () => ctx.sessionManager.getBranch(),
       decideHost: (target) => created.decideHost(target),
     });
     return created;
@@ -154,7 +156,7 @@ export function createGatehouse(pi: ExtensionAPI, options: ExtensionOptions): vo
       if (filtered !== text) changed = filtered;
     }
     const note = await opened.finishMapped(event.toolCallId, text, event.isError);
-    opened.noteResult(event.toolCallId, changed ?? text, event.isError);
+    opened.noteOutcome(event.toolCallId, event.isError);
     if (changed !== undefined) return { content: [{ type: "text", text: changed }] };
     if (note) {
       return {

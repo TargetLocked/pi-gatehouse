@@ -1,19 +1,21 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { ToolCallEvent } from "@earendil-works/pi-coding-agent";
+import type { SessionEntry, ToolCallEvent } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
 
 import type { PromptAnswer, PromptRequest } from "../../src/approval/queue";
 import type { AuditRecord } from "../../src/audit/log";
 import { defaultConfig, type GatehouseConfig } from "../../src/config";
 import { Gate } from "../../src/gate";
+import type { CheckAccess } from "../../src/reviewer/checks";
 import type { ReviewRequest, ReviewResult } from "../../src/reviewer/review";
 import type { SandboxRunner, SandboxStatus } from "../../src/sandbox/host";
 import { canWrite } from "../../src/sandbox/policy";
 import { type Role, SharedState } from "../../src/shared";
-import { folder, rule } from "./helpers";
+import type { DecisionRecord } from "../../src/reviewer/transcript";
+import { folder, returned, rule, said, wrote } from "./helpers";
 
 type Verdict = "allow" | "deny" | "fail";
 interface Setup {
@@ -25,6 +27,7 @@ interface Setup {
   review?: (request: ReviewRequest) => Verdict | Promise<Verdict>;
   sandbox?: SandboxStatus;
   ownsBash?: boolean;
+  history?: SessionEntry[];
   tools?: { name: string; source?: string; parameters?: unknown }[];
 }
 
@@ -35,6 +38,7 @@ function setup(options: Setup = {}) {
   const prompts: PromptRequest[] = [];
   const log: AuditRecord[] = [];
   const wrapped: string[] = [];
+  const decisions: DecisionRecord[] = [];
   const status = options.sandbox ?? { state: "ready" };
   const sandbox: SandboxRunner = {
     status,
@@ -50,7 +54,7 @@ function setup(options: Setup = {}) {
   shared.sessions.set("main", {
     id: "main",
     role: "main",
-    messages: () => [{ role: "user", content: "the user's own words" }],
+    history: () => [said("the user's own words")],
     decideHost: () => ({ allow: true }),
     presenter: () =>
       options.screen === false
@@ -63,7 +67,7 @@ function setup(options: Setup = {}) {
   });
   const config = { ...defaultConfig(), ...options.config };
   const gate = new Gate({
-    ctx: { cwd, hasUI: false, sessionManager: { buildSessionProjection: () => ({ messages: [] }) } } as never,
+    ctx: { cwd, hasUI: false, sessionManager: { getBranch: () => options.history ?? [] } } as never,
     sessionId: "s",
     role: options.role ?? "main",
     loaded: { config, issues: [], globalFile: join(cwd, "agent/config.json"), projectFile: "" },
@@ -85,6 +89,7 @@ function setup(options: Setup = {}) {
       ) as never,
     ownsBash: () => options.ownsBash ?? true,
     home: cwd,
+    recordDecision: (decision) => decisions.push(decision),
   });
   let n = 0;
   const call = async (toolName: string, input: Record<string, unknown>, ids: { id?: string; parent?: string; signal?: AbortSignal } = {}) => {
@@ -92,7 +97,7 @@ function setup(options: Setup = {}) {
     const result = await gate.onToolCall(event as unknown as ToolCallEvent, ids.signal);
     return { blocked: result?.block === true, reason: result?.reason ?? "", terminate: result?.terminate, input, record: log.at(-1) };
   };
-  return { gate, shared, call, reviews, prompts, log, wrapped, cwd };
+  return { gate, shared, call, reviews, prompts, log, wrapped, decisions, cwd };
 }
 const rules = (...list: GatehouseConfig["rules"]): Partial<GatehouseConfig> => ({ rules: list });
 
@@ -308,16 +313,16 @@ describe("shell commands", () => {
 });
 
 describe("scripts", () => {
-  it("reviews an identical call once, and shows the script and its results", async () => {
+  it("reviews an identical call once, and shows the script and how its calls ended", async () => {
     const t = setup();
     await t.call("codemode", { code: "SCRIPT" }, { id: "p" });
     await t.call("bash", { command: "a" }, { id: "p/1", parent: "p" });
-    t.gate.noteResult("p/1", "output of a", false);
+    t.gate.noteOutcome("p/1", false);
     t.gate.endCall("p/1");
     expect((await t.call("bash", { command: "a" }, { id: "p/2", parent: "p" })).record).toMatchObject({ reused: true });
     await t.call("bash", { command: "b" }, { id: "p/3", parent: "p" });
     expect(t.reviews).toHaveLength(2);
-    expect(t.reviews[1]?.action.script).toEqual({ source: "SCRIPT", results_so_far: [expect.stringContaining("output of a")] });
+    expect(t.reviews[1]?.action.script).toEqual({ source: "SCRIPT", calls_so_far: ["bash a: ok", "bash a: not finished"] });
   });
 
   it("allows a repeat again only when you do", async () => {
@@ -339,6 +344,107 @@ describe("scripts", () => {
     await new Promise((r) => setTimeout(r, 5));
     t.gate.endCall("p");
     expect(await waiting).toMatchObject({ blocked: true, record: { source: "unanswered" } });
+  });
+});
+
+describe("what later reviews are told", () => {
+  it("records denials and what you decided, but not what ran without you", async () => {
+    const t = setup({
+      config: rules(rule("tools", "no", "deny"), rule("tools", "ok", "allow"), rule("tools", "ask", "ask"), rule("tools", "ask2", "ask")),
+      review: () => "deny",
+      answer: ({ tool }) => (tool === "ask" ? { choice: "deny", note: "not  now,\ntoken=abc" } : { choice: "once" }),
+    });
+    for (const [i, tool] of ["no", "ok", "auto", "ask", "ask2"].entries()) await t.call(tool, {}, { id: `c${i}` });
+    expect(t.decisions).toEqual([
+      { callId: "c0", decision: "deny", by: "rule" },
+      { callId: "c2", decision: "deny", by: "reviewer" },
+      { callId: "c3", decision: "deny", by: "user", note: "not  now,\ntoken=abc" },
+      { callId: "c4", decision: "allow", by: "user", scope: "once" },
+    ]);
+  });
+
+  it("records an approval after a denial once, when you give it", async () => {
+    const t = setup({ review: () => "deny" });
+    await t.call("bash", { command: "a" }, { id: "c1" });
+    t.gate.approveLast();
+    await t.call("bash", { command: "a" }, { id: "c2" });
+    expect(t.decisions).toEqual([
+      { callId: "c1", decision: "deny", by: "reviewer" },
+      { callId: "c1", decision: "allow", by: "user", scope: "after-denial" },
+    ]);
+  });
+
+  it("records only your own answers about a script's calls", async () => {
+    const t = setup({ config: rules(rule("tools", "x", "ask")), review: () => "deny", answer: () => ({ choice: "deny", note: "no" }) });
+    await t.call("codemode", { code: "" }, { id: "p" });
+    await t.call("bash", { command: "a" }, { id: "p/1", parent: "p" });
+    await t.call("x", {}, { id: "p/2", parent: "p" });
+    await t.call("x", {}, { id: "p/3", parent: "p" });
+    expect(t.decisions).toEqual([
+      { callId: "p/2", decision: "deny", by: "user", note: "no", nested: { parentId: "p", what: expect.stringMatching(/^x/) } },
+    ]);
+  });
+
+  it("numbers the call and names the ones made with it that have not finished", async () => {
+    const history = [
+      said("go"),
+      wrote("", ["a", "bash", { command: "ls" }]),
+      returned("a", "fine"),
+      wrote("", ["w", "write", { path: "x.py" }], ["b", "bash", { command: "python x.py" }]),
+    ];
+    const t = setup({ history });
+    await t.call("bash", { command: "python x.py" }, { id: "b" });
+    expect(t.reviews[0]?.action).toMatchObject({ call: 5, not_finished: [4] });
+  });
+});
+
+describe("what the reviewer may open", () => {
+  const access = async (t: ReturnType<typeof setup>, input: Record<string, unknown>) => {
+    await t.call("bash", input, { id: "me" });
+    return t.reviews.at(-1)?.access as CheckAccess;
+  };
+
+  it("follows your read rules, and takes `auto` and `ask` for a no", async () => {
+    const t = setup({ config: rules(rule("read", "./secret", "deny"), rule("read", "./asks", "ask"), rule("read", "/opt/open", "allow")) });
+    const { refuse } = await access(t, { command: "cat secret/a asks/b .env /etc/hosts /opt/open/x" });
+    for (const path of ["a.txt", "sub/b"]) expect(refuse(join(t.cwd, path))).toBeUndefined();
+    for (const path of ["secret/a", "asks/b", ".env"]) expect(refuse(join(t.cwd, path))).toMatch(/rules keep it closed/);
+    expect(refuse("/opt/open/y")).toBeUndefined();
+    expect(refuse("/etc/hosts")).toBeUndefined();
+    expect(refuse("/etc/passwd")).toMatch(/does not spell out/);
+    expect(refuse("/etc")).toMatch(/does not spell out/);
+  });
+
+  it("follows links before it looks at the rules", async () => {
+    const outside = folder({ "x.txt": "x" });
+    const t = setup({ config: rules(rule("read", "./secret", "deny")) });
+    symlinkSync(join(outside, "x.txt"), join(t.cwd, "out"));
+    mkdirSync(join(t.cwd, "secret"));
+    symlinkSync(join(t.cwd, "secret"), join(t.cwd, "in"));
+    const { refuse } = await access(t, { command: "true" });
+    expect(refuse(join(t.cwd, "out"))).toMatch(/does not spell out/);
+    expect(refuse(join(t.cwd, "in/a"))).toMatch(/rules keep it closed/);
+    expect((await access(t, { command: "cat out" })).refuse(join(t.cwd, "out"))).toBeUndefined();
+  });
+
+  it("opens the file of a skill you ran", async () => {
+    const t = setup({ history: [said('<skill name="s" location="/skills/s/SKILL.md">\nbody\n</skill>')] });
+    const { refuse } = await access(t, { command: "true" });
+    expect(refuse("/skills/s/SKILL.md")).toBeUndefined();
+    expect(refuse("/skills/s/other")).toBeDefined();
+  });
+
+  it("knows about a cleared change that has not happened yet", async () => {
+    const t = setup({ config: rules(rule("write", "./closed", "deny")) });
+    await t.call("write", { path: "new.py", content: "print(1)" }, { id: "w" });
+    await t.call("edit", { path: "a.txt", edits: [{ oldText: "a", newText: "b" }] }, { id: "e" });
+    await t.call("write", { path: "closed/x", content: "no" }, { id: "no" });
+    const { pendingChange } = await access(t, { command: "python new.py" });
+    expect(pendingChange(join(t.cwd, "new.py"))).toEqual({ call: "Another write call", content: "print(1)" });
+    expect(pendingChange(join(t.cwd, "a.txt"))).toMatchObject({ change: expect.stringContaining("newText") });
+    expect(pendingChange(join(t.cwd, "closed/x"))).toBeUndefined();
+    t.gate.endCall("w");
+    expect(pendingChange(join(t.cwd, "new.py"))).toBeUndefined();
   });
 });
 
@@ -372,7 +478,7 @@ describe("subagents", () => {
   it("opens a host only when every live session agrees", () => {
     const { shared } = setup();
     expect(shared.decideHost({ host: "a.com" }).allow).toBe(true);
-    shared.sessions.set("child", { id: "child", role: "child", presenter: () => undefined, messages: () => [], decideHost: () => ({ allow: false, reason: "no" }) });
+    shared.sessions.set("child", { id: "child", role: "child", presenter: () => undefined, history: () => [], decideHost: () => ({ allow: false, reason: "no" }) });
     expect(shared.decideHost({ host: "a.com" }).allow).toBe(false);
   });
 });
