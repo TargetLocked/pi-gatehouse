@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
+import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
 import {
   applyEdits,
   createScanner,
@@ -126,7 +127,7 @@ export function globalConfigFile(agentDir: string): string {
 }
 
 export function projectConfigFile(cwd: string): string {
-  return join(cwd, ".pi", "gatehouse.json");
+  return join(cwd, CONFIG_DIR_NAME, "gatehouse.json");
 }
 
 export function auditFile(agentDir: string): string {

@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
+
 import { projectConfigFile } from "./config";
 import { realPath } from "./rules/paths";
 
@@ -16,7 +18,7 @@ const PI_FILES = ["extensions", "npm", "git", "settings.json", "mcp.json"];
 const PI_GLOBAL_FILES = [...PI_FILES, "bin", "tools", "models.json", "auth.json", "trust.json"];
 
 export function protectedPaths(agentDir: string, cwd: string, packageRoot = PACKAGE_ROOT): string[] {
-  const project = join(cwd, ".pi");
+  const project = join(cwd, CONFIG_DIR_NAME);
   const paths = [
     ...PI_GLOBAL_FILES.map((name) => join(agentDir, name)),
     ...PI_FILES.map((name) => join(project, name)),
