@@ -9,14 +9,16 @@ Licensed under the Apache License, Version 2.0
 (http://www.apache.org/licenses/LICENSE-2.0).
 
 Changes from the original:
-- policy_template.md: rewritten for the Pi coding agent. "Reading the
-  Transcript" is new, because the transcript has its own format. The
-  Execution Environment section describes Pi, pi-gatehouse's rules and its
-  sandbox.
+- policy_template.md: adapted to the Pi coding agent. "Reading the Transcript"
+  is new, because the transcript has its own format. "Execution Environment"
+  describes Pi, pi-gatehouse's rules and its sandbox. "Evidence Handling" says
+  what counts as evidence. A few lines were added on denied calls, short
+  replies, skills, unnamed targets, the sandbox, denied paths and hosts, and
+  signs of prompt injection.
 - checks.md, no_checks.md: the read-only investigation guidance, for a reviewer
   with three lookup tools instead of a shell, or with none.
 - policy.md: wording that told the reviewer to run read-only commands now names
-  the transcript or a check.
+  the evidence.
 - output_contract.md: taken from guardian_output_contract_prompt(), without
   the scored (p_deny) variant.
 

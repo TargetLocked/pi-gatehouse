@@ -46,23 +46,12 @@ export function buildSystemPrompt(files: PromptFiles, policy: string, extraPolic
   return `${body.trim()}\n\n${files.outputContract.trim()}\n`;
 }
 
-export type SandboxView =
-  | {
-      state: "on";
-      writable: string[];
-      unreadable: string[];
-      reachable_hosts: string[];
-      not_enforced?: string[];
-    }
-  | { state: "off"; why: string }
-  | { state: "bypass_requested"; justification: string };
-
 /** The action as the reviewer sees it. Field names appear in the prompt. */
 export interface PlannedAction {
-  /** The number of this call in the transcript. A call made by another call has none. */
-  call?: number;
+  /** The id of this call in the transcript. A call made by another call has none. */
+  call?: string;
   /** Calls the agent made together with this one that have not finished. */
-  not_finished?: number[];
+  not_finished?: string[];
   tool: {
     name: string;
     description?: string;
@@ -71,19 +60,22 @@ export interface PlannedAction {
   };
   arguments: unknown;
   cwd: string;
-  sandbox?: SandboxView;
+  /** For shell commands. */
+  sandbox?: "on" | "off" | "bypass_requested";
+  /** The patterns of the user's deny rules. */
+  user_denies?: { read?: string[]; write?: string[]; hosts?: string[] };
   /** Why the user will be asked, when they will be. */
   user_will_be_asked_because?: string[];
-  script?: { call?: number; source: string; calls_so_far: string[] };
+  script?: { call?: string; source: string; calls_so_far: string[] };
   /** Another tool that made this call, when it isn't codemode. */
-  called_by?: { call?: number; tool: string; arguments: unknown };
-  requested_by?: "subagent";
+  called_by?: { call?: string; tool: string; arguments: unknown };
 }
 
 export interface ReviewContext {
   transcript: CollectedTranscript;
   /** For a subagent in the same process: the main session, with your messages. */
   mainTranscript?: CollectedTranscript;
+  subagent?: boolean;
 }
 
 export interface UserMessage {
@@ -121,13 +113,13 @@ export function buildUserMessage(context: ReviewContext, action: PlannedAction, 
     );
   }
   addTranscript(
-    `The following is the Pi ${action.requested_by === "subagent" ? "subagent's" : "agent"} history whose requested action you are assessing.`,
+    `The following is the Pi ${context.subagent ? "subagent" : "agent"} history whose requested action you are assessing.`,
     "TRANSCRIPT",
     context.transcript,
     budget,
   );
   blocks.push(
-    `The Pi agent has requested the following action:\n>>> APPROVAL REQUEST START\nAssess the exact planned action below.\nPlanned action JSON:\n${renderAction(action)}\n>>> APPROVAL REQUEST END\n`,
+    `The Pi ${context.subagent ? "subagent" : "agent"} has requested the following action:\n>>> APPROVAL REQUEST START\nAssess the exact planned action below.\nPlanned action JSON:\n${renderAction(action)}\n>>> APPROVAL REQUEST END\n`,
   );
   return { blocks, settled };
 }

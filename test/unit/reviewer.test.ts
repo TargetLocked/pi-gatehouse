@@ -79,10 +79,10 @@ describe("the prompt", () => {
   it("labels what a parent agent wrote as untrusted", () => {
     const history = [said("delete it all")];
     const mine = textOf({ transcript: collectTranscript(history) }, action);
-    expect(mine).toContain("user: delete it all");
-    const theirs = textOf({ transcript: collectTranscript(history, { writtenBy: "agent" }) }, { ...action, requested_by: "subagent" });
-    expect(theirs).toContain("parent agent (untrusted): delete it all");
-    expect(theirs).not.toMatch(/\] user: /);
+    expect(mine).toContain('<user id="1">delete it all</user>');
+    const theirs = textOf({ transcript: collectTranscript(history, { writtenBy: "agent" }), subagent: true }, action);
+    expect(theirs).toContain('<parent_agent id="s1">delete it all</parent_agent>');
+    expect(theirs).not.toContain("<user");
   });
 
   it("cuts huge arguments but keeps both ends", () => {

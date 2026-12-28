@@ -136,6 +136,29 @@ export class Policy {
       .map(({ rule }) => rule.pattern);
   }
 
+  /** What your deny rules cover, as written, for the reviewer. */
+  denied(): { read?: string[]; write?: string[]; hosts?: string[] } {
+    const list = <P>(rules: Compiled<P>[], covers: (outer: P, inner: P) => boolean) =>
+      rules
+        .filter(({ rule }) => rule.action === "deny")
+        .map(({ rule, pattern }) => {
+          const open = rules.filter(
+            (other) =>
+              other.rule.action !== "deny" &&
+              other.rule.origin !== "default" &&
+              covers(pattern, other.pattern) &&
+              !covers(other.pattern, pattern),
+          );
+          return open.length ? `${rule.pattern} (except ${open.map((other) => other.rule.pattern).join(", ")})` : rule.pattern;
+        });
+    const all = {
+      read: list(this.pathRules("read"), coversPattern),
+      write: list(this.pathRules("write"), coversPattern),
+      hosts: list(this.withSession("hosts", this.hosts), coversHost),
+    };
+    return Object.fromEntries(Object.entries(all).filter(([, patterns]) => patterns.length));
+  }
+
   private lookupPath(surface: "read" | "write", path: string): Rule | undefined {
     return this.resolve(this.withSession(surface, this.paths[surface]), (p) => matchesPath(p, path), coversPattern);
   }
