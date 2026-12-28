@@ -6,10 +6,13 @@
  *   [5] the user denied call [4] and said: not backups!
  *   [6] assistant, right before the user's reply (untrusted): I'd run rm -rf build only. OK?
  *   [7] user: ok
+ *   [8] tool bash call: {"command":"rm -rf build"}
+ *   [9] call [8] ended: ok
  *
  * It follows the whole session, so a compaction loses nothing you said. What
- * tools returned is left out, and so is what the agent wrote, apart from the
- * text you replied to.
+ * tools returned is shortened. It shows when the agent acts on something it
+ * read instead of what you asked for. What the agent wrote is left out, apart
+ * from the text you replied to.
  *
  * Entries are only ever added at the end. That keeps the start of the prompt
  * the same from one review to the next, so providers can cache it. Continuation
@@ -17,6 +20,8 @@
  */
 
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+
+import { redact } from "../audit/redact";
 
 export type EntryKind =
   | "user"
@@ -72,7 +77,7 @@ const ENTRY_CAPS: Record<EntryKind, number> = {
   reply_context: 2_000,
   parent_agent: 6_000,
   tool_call: 3_000,
-  outcome: 500,
+  outcome: 4_000,
   notice: 500,
 };
 
@@ -152,9 +157,13 @@ export function collectTranscript(path: readonly SessionEntry[], options: Collec
     const name = String(message.toolName ?? "unknown");
     unfinished.delete(id);
     if (denied.has(id)) return;
-    if (message.isError) add("outcome", `${callRef(id)} failed, and may have partly run`);
-    else if (questionTools.includes(name)) add("user_answer", `user answered ${callRef(id)}`, contentText(message.content));
-    else add("outcome", `${callRef(id)} ended: ok`);
+    if (questionTools.includes(name) && !message.isError) {
+      add("user_answer", `user answered ${callRef(id)}`, contentText(message.content));
+      return;
+    }
+    const text = redact(contentText(message.content)).trim();
+    const ending = message.isError ? "failed, and may have partly run" : "ended: ok";
+    add("outcome", `${callRef(id)} ${ending}${text ? ", and returned (untrusted)" : ""}`, text);
   };
 
   const readDecision = ({ callId, decision, by, scope, note, nested }: DecisionRecord) => {

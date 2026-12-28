@@ -181,6 +181,8 @@ export class Reviewer {
           .filter((part): part is TextContent => part.type === "text")
           .map((part) => part.text)
           .join("");
+        // Some providers send nothing when their own filter blocks the prompt.
+        if (!text.trim()) return fail("the model sent an empty reply");
         const parsed = parseAssessment(text, { maxAuthorization: request.maxAuthorization });
         if (!parsed.ok) return fail(parsed.error);
         const result: ReviewResult = {

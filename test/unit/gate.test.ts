@@ -389,13 +389,12 @@ describe("what later reviews are told", () => {
     const history = [
       said("go"),
       wrote("", ["a", "bash", { command: "ls" }]),
-      returned("a", "SECRET OUTPUT"),
+      returned("a", "fine"),
       wrote("", ["w", "write", { path: "x.py" }], ["b", "bash", { command: "python x.py" }]),
     ];
     const t = setup({ history });
     await t.call("bash", { command: "python x.py" }, { id: "b" });
     expect(t.reviews[0]?.action).toMatchObject({ call: 5, not_finished: [4] });
-    expect(JSON.stringify(t.reviews[0]?.context)).not.toContain("SECRET OUTPUT");
   });
 });
 

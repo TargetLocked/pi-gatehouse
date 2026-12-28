@@ -180,18 +180,18 @@ test("third-party tools: unmapped commands need you, mapped ones run in the sand
   assert.ok(!existsSync(outside));
 });
 
-test("the reviewer sees how earlier calls ended, not what they returned, also in a resumed session", async () => {
+test("the reviewer sees how earlier calls ended and what they returned, but no earlier verdict, also in a resumed session", async () => {
   const space = createWorkspace(model, { files: { "a.txt": "CONTENT" } });
   const before = model.reviews.length;
   await runPi(model, space, [bash("cat a.txt"), bash("echo reviewer-deny"), bash("exit 3")]);
   await runPi(model, space, [bash("echo later")], { args: ["--continue"] });
   const { prompt, action } = model.reviews.slice(before).at(-1);
-  assert.match(prompt, /\[2\] tool bash call: .*cat a\.txt.*\n\[3\] call \[2\] ended: ok\n/);
+  assert.match(prompt, /\[2\] tool bash call: .*cat a\.txt.*\n\[3\] call \[2\] ended: ok, and returned \(untrusted\): CONTENT\n/);
   assert.match(prompt, /\n\[5\] call \[4\] did not run: the automatic review denied it\n\[6\] tool bash call/);
-  assert.match(prompt, /\n\[7\] call \[6\] failed, and may have partly run\n/);
+  assert.match(prompt, /\n\[7\] call \[6\] failed, and may have partly run/);
   assert.match(prompt, /\n\[8\] assistant, right before the user's reply \(untrusted\): done\n\[9\] user: /);
   assert.equal(action.call, 10);
-  assert.doesNotMatch(prompt, /CONTENT|fake reviewer says/);
+  assert.doesNotMatch(prompt, /fake reviewer says/);
 });
 
 test("the reviewer reads a script before it runs, also one that is about to be written", async () => {

@@ -85,7 +85,7 @@ Some files stay closed for writing whatever the rules say: Pi's settings, creden
 The reviewer judges how risky a call is and how clearly you asked for it. It sees:
 
 - What you said and decided in the whole session, also before a compaction. When that gets long, the longest messages are shortened first.
-- The calls the agent made and how they ended, but not what they returned.
+- The calls the agent made, how they ended, and the start and end of what they returned. That shows when the agent acts on something it read instead of what you asked for.
 - What the agent wrote right before each of your messages, so that it knows what your "ok" refers to.
 - The names of the skills you ran and what you typed after them. The text of a skill doesn't count as your words.
 - Your project instructions and the exact call.

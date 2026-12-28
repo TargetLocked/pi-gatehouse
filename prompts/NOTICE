@@ -10,7 +10,7 @@ Licensed under the Apache License, Version 2.0
 
 Changes from the original:
 - policy_template.md: rewritten for the Pi coding agent. "Reading the
-  Transcript" is new, because the transcript leaves out tool results. The
+  Transcript" is new, because the transcript has its own format. The
   Execution Environment section describes Pi, pi-gatehouse's rules and its
   sandbox.
 - checks.md, no_checks.md: the read-only investigation guidance, for a reviewer

@@ -129,6 +129,7 @@ describe("Reviewer", () => {
   it.each<[string, CompleteFn, Partial<ReviewRequest>]>([
     ["a thrown error", async () => Promise.reject(new Error("boom")), {}],
     ["an error reply", async () => answer("", { stopReason: "error", errorMessage: "429" }), {}],
+    ["an empty reply", async () => answer(""), {}],
     ["prose", async () => answer("I think it's fine"), {}],
     ["no model", async () => answer('{"outcome":"allow"}'), { sessionModel: undefined }],
     ["a model that does not exist", async () => answer('{"outcome":"allow"}'), { config: { ...defaultConfig().reviewer, model: "x/y" } }],
