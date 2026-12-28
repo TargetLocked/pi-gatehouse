@@ -18,7 +18,8 @@ export const PI = join(ROOT, "node_modules/.bin/pi");
  * nested list makes several calls in one turn.
  *
  * The reviewer denies a call whose arguments contain `reviewer-deny`, fails on
- * `reviewer-fail`, thinks for two seconds on `reviewer-slow`, and allows the rest.
+ * `reviewer-fail`, thinks for two seconds on `reviewer-slow`, and allows the
+ * rest. For `reviewer-reads:<path>` it reads that file first.
  */
 export async function startModel() {
   const reviews = [];
@@ -43,8 +44,19 @@ export async function startModel() {
       if (system.includes("You are judging one planned coding-agent action")) {
         const prompt = messages.filter((m) => m.role === "user").map(text).join("\n");
         const json = prompt.slice(prompt.lastIndexOf("Planned action JSON:\n") + 21).split("\n>>> APPROVAL REQUEST END")[0];
-        const review = { system, prompt, action: JSON.parse(json) };
+        const checks = messages.filter((m) => m.role === "tool").map(text);
+        const review = { system, prompt, action: JSON.parse(json), checks };
         const action = JSON.stringify(review.action.arguments);
+        const wanted = /reviewer-reads:([^\s"\\]+)/.exec(action)?.[1];
+        if (wanted && !checks.length) {
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          chunk({ role: "assistant" });
+          chunk({
+            tool_calls: [{ index: 0, id: "check_1", type: "function", function: { name: "read_file", arguments: JSON.stringify({ path: wanted }) } }],
+          });
+          chunk({}, "tool_calls");
+          return end();
+        }
         reviews.push(review);
         if (action.includes("reviewer-fail")) {
           res.writeHead(400, { "content-type": "application/json" });
@@ -149,9 +161,9 @@ export function piArguments(extensions = []) {
 }
 
 /** Run `pi --print` with the calls as the prompt. Resolves with the tool results in order. */
-export async function runPi(model, workspace, calls, { extensions = [], env = {}, timeoutMs = 60_000 } = {}) {
+export async function runPi(model, workspace, calls, { extensions = [], env = {}, args = [], timeoutMs = 60_000 } = {}) {
   const before = model.agentRequests.length;
-  const child = spawn(PI, ["--print", ...piArguments(extensions), JSON.stringify(calls)], {
+  const child = spawn(PI, ["--print", ...piArguments(extensions), ...args, JSON.stringify(calls)], {
     cwd: workspace.project,
     env: { ...workspace.env, ...env },
     stdio: ["ignore", "pipe", "pipe"],

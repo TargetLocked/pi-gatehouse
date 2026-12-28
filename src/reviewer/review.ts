@@ -1,14 +1,17 @@
 /**
  * Ask the reviewer model about one action. Every failure (no model, no key, a
  * timeout, a bad reply) comes back as a failure, never as an allow.
+ *
+ * The model may look things up first, for a few rounds. See checks.ts.
  */
 
 import { readFileSync } from "node:fs";
 
-import type { AssistantMessage, Context, Model, ProviderHeaders, TextContent } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Context, Message, Model, ProviderHeaders, TextContent, ToolCall } from "@earendil-works/pi-ai";
 
 import type { ReviewerConfig, ThinkingLevel } from "../config";
 import { type Assessment, parseAssessment, type UserAuthorization } from "./assessment";
+import { CHECK_TOOLS, type CheckAccess, runCheck } from "./checks";
 import { buildSystemPrompt, buildUserMessage, type PlannedAction, type PromptFiles, type ReviewContext } from "./prompt";
 
 /** Structurally pi-ai's `completeSimple`; injected so tests can fake it. */
@@ -23,6 +26,7 @@ export type CompleteFn = (
     maxRetries?: number;
     maxRetryDelayMs?: number;
     reasoning?: Exclude<ThinkingLevel, "off">;
+    onPayload?(payload: unknown): unknown;
   },
 ) => Promise<AssistantMessage>;
 
@@ -42,14 +46,18 @@ export interface ReviewRequest {
   sessionModel?: Model<any>;
   sessionId?: string;
   maxAuthorization?: UserAuthorization;
+  /** What the reviewer may open. Without it, it decides from the request alone. */
+  access?: CheckAccess;
   signal?: AbortSignal;
   /** Told what the model call cost, whatever became of the answer. */
   onUsage?(reply: AssistantMessage): void;
 }
 
 export type ReviewResult =
-  | { ok: true; assessment: Assessment; model: string; ms: number }
-  | { ok: false; failure: string; cancelled?: boolean; model?: string; ms: number };
+  | { ok: true; assessment: Assessment; model: string; ms: number; checks?: string[] }
+  | { ok: false; failure: string; cancelled?: boolean; model?: string; ms: number; checks?: string[] };
+
+const CHECKS_PER_ROUND = 8;
 
 export class Reviewer {
   constructor(
@@ -62,6 +70,8 @@ export class Reviewer {
     const startedAt = this.now();
     const { config } = request;
     const model = this.findModel(request);
+    const checks: string[] = [];
+    const checked = () => (checks.length ? { checks } : {});
     const modelName = model ? `${model.provider}/${model.id}` : config.model;
     const fail = (failure: string, cancelled = false): ReviewResult => ({
       ok: false,
@@ -69,6 +79,7 @@ export class Reviewer {
       ...(cancelled ? { cancelled } : {}),
       model: modelName,
       ms: this.now() - startedAt,
+      ...checked(),
     });
     if (!model) {
       return fail(config.model ? `the model ${config.model} was not found` : "the session has no model to review with");
@@ -101,31 +112,68 @@ export class Reviewer {
       const work = (async () => {
         const auth = await request.registry.getApiKeyAndHeaders(model);
         if (!auth.ok) return fail(`no credentials: ${auth.error}`);
-        const reply = await this.complete(
-          model,
-          {
-            systemPrompt: buildSystemPrompt(this.prompts, policy, config.extraPolicy),
-            messages: [
-              {
-                role: "user",
-                content: buildUserMessage(request.context, request.action, config.maxTranscriptChars),
-                timestamp: this.now(),
-              },
-            ],
-          },
-          {
-            signal: controller.signal,
-            apiKey: auth.apiKey,
-            headers: auth.headers,
-            // Some providers reject requests without a session id, and others
-            // use it for cache routing. This prompt differs from the agent's.
-            sessionId: request.sessionId ? `${request.sessionId}-gatehouse` : undefined,
-            maxRetries: config.maxRetries,
-            maxRetryDelayMs: config.timeoutMs,
-            reasoning: config.thinkingLevel === "off" ? undefined : config.thinkingLevel,
-          },
-        );
-        request.onUsage?.(reply);
+        const { access } = request;
+        const rounds = access ? config.checkRounds : 0;
+        const { blocks, settled } = buildUserMessage(request.context, request.action, config.maxTranscriptChars);
+        const messages: Message[] = [
+          { role: "user", content: blocks.map((text) => ({ type: "text", text })), timestamp: this.now() },
+        ];
+        const ask = async () => {
+          const reply = await this.complete(
+            model,
+            {
+              systemPrompt: buildSystemPrompt(this.prompts, policy, config.extraPolicy, rounds),
+              messages: [...messages],
+              ...(rounds > 0 ? { tools: CHECK_TOOLS } : {}),
+            },
+            {
+              signal: controller.signal,
+              apiKey: auth.apiKey,
+              headers: auth.headers,
+              // Some providers reject requests without a session id, and others
+              // use it for cache routing. This prompt differs from the agent's.
+              sessionId: request.sessionId ? `${request.sessionId}-gatehouse` : undefined,
+              maxRetries: config.maxRetries,
+              maxRetryDelayMs: config.timeoutMs,
+              reasoning: config.thinkingLevel === "off" ? undefined : config.thinkingLevel,
+              onPayload: (payload) => moveCacheMarker(payload, settled),
+            },
+          );
+          request.onUsage?.(reply);
+          return reply;
+        };
+
+        let reply = await ask();
+        for (let round = 1; access && reply.stopReason === "toolUse"; round++) {
+          // Past the last round it gets one more turn, in which nothing is looked up.
+          const over = round > rounds;
+          if (round > rounds + 1) return fail("it asked for more checks instead of an answer");
+          const calls = reply.content.filter((part): part is ToolCall => part.type === "toolCall");
+          const results = await Promise.all(
+            calls.map((call, i) => {
+              if (over) return { text: "Not done: no checks are left.", isError: true };
+              if (i < CHECKS_PER_ROUND) return runCheck(call, access, controller.signal);
+              return { text: `Not done: ${CHECKS_PER_ROUND} checks at a time are the limit.`, isError: true };
+            }),
+          );
+          controller.signal.throwIfAborted();
+          for (const { name, arguments: args } of over ? [] : calls.slice(0, CHECKS_PER_ROUND)) {
+            checks.push([name, args?.text, args?.path].filter((part) => typeof part === "string").join(" "));
+          }
+          const last = round >= rounds ? "\n\n(There are no checks left. Give your final answer now.)" : "";
+          messages.push(
+            reply,
+            ...calls.map((call, i): Message => ({
+              role: "toolResult",
+              toolCallId: call.id,
+              toolName: call.name,
+              content: [{ type: "text", text: `${results[i]?.text}${i === calls.length - 1 ? last : ""}` }],
+              isError: results[i]?.isError ?? true,
+              timestamp: this.now(),
+            })),
+          );
+          reply = await ask();
+        }
         if (reply.stopReason === "error" || reply.stopReason === "aborted") {
           return stopped(reply.errorMessage ?? "the model returned an error");
         }
@@ -140,6 +188,7 @@ export class Reviewer {
           assessment: parsed.assessment,
           model: modelName as string,
           ms: this.now() - startedAt,
+          ...checked(),
         };
         return result;
       })();
@@ -162,4 +211,22 @@ export class Reviewer {
     const slash = config.model.indexOf("/");
     return registry.find(config.model.slice(0, slash), config.model.slice(slash + 1));
   }
+}
+
+/**
+ * Anthropic-style APIs cache up to a marker. Pi puts one on the end of the
+ * conversation, which is different in every review. Move it to the last block
+ * that later reviews repeat. Other payloads are left as they are.
+ */
+export function moveCacheMarker(payload: unknown, settled: number): unknown {
+  const messages = (payload as { messages?: { role?: string; content?: unknown }[] } | undefined)?.messages;
+  if (!Array.isArray(messages) || settled < 1) return undefined;
+  const blocksOf = (message: { content?: unknown } | undefined) =>
+    (Array.isArray(message?.content) ? message.content : []) as Record<string, unknown>[];
+  const marked = blocksOf(messages.at(-1)).findLast((block) => block.cache_control);
+  const target = blocksOf(messages.find(({ role }) => role === "user"))[settled - 1];
+  if (!marked || !target || marked === target) return undefined;
+  target.cache_control = marked.cache_control;
+  delete marked.cache_control;
+  return payload;
 }

@@ -24,8 +24,9 @@ import { type LoadedConfig, saveRule } from "./config";
 import { protectedPaths } from "./protect";
 import { CircuitBreaker } from "./reviewer/breaker";
 import type { PlannedAction, SandboxView } from "./reviewer/prompt";
+import { type CheckAccess, namesPath, type PendingChange } from "./reviewer/checks";
 import type { ModelRegistryLike, Reviewer, ReviewResult } from "./reviewer/review";
-import { collectTranscript } from "./reviewer/transcript";
+import { type CollectedTranscript, collectTranscript, type DecisionRecord, safeJson, truncateMiddle } from "./reviewer/transcript";
 import { formatHost, type HostTarget, hostOfUrl } from "./rules/hosts";
 import { realPath } from "./rules/paths";
 import { actionOf, describeRule, Policy } from "./rules/policy";
@@ -49,6 +50,8 @@ export interface GateOptions {
   tools(): ToolInfo[];
   /** Whether the tool named `bash` is ours. */
   ownsBash(): boolean;
+  /** Keep a decision in the session, for later reviews. */
+  recordDecision?(decision: DecisionRecord): void;
   onUsage?(reply: AssistantMessage): void;
   home?: string;
 }
@@ -64,8 +67,10 @@ interface Call {
   /** How a shell command may run. */
   run?: "sandboxed" | "direct";
   wrapped?: { command: WrappedCommand; fs: FilesystemPolicy };
-  /** For a script: what its calls returned so far. */
-  results: string[];
+  /** Whether it was cleared to run. */
+  cleared?: boolean;
+  /** The calls it made so far, and what became of them. */
+  made: { id: string; what: string; outcome: string }[];
   /** For a script: verdicts by identical call. */
   verdicts: Map<string, Promise<Verdict>>;
   ended?: boolean;
@@ -91,9 +96,13 @@ interface Verdict {
   opinions: Opinion[];
   review?: ReviewResult;
   manual?: CallRecord["manual"];
+  /** What you wrote with a denial, word for word. */
+  note?: string;
 }
 
 export interface Denial {
+  callId: string;
+  parentId?: string;
   key: string;
   tool: string;
   target: string;
@@ -108,8 +117,15 @@ type ShellState =
   | { state: "bypass"; justification: string };
 
 const REPORT_DELAY_MS = 100;
-const RESULT_CAP = 1_500;
-const RESULTS_KEPT = 20;
+const CALLS_SHOWN = 50;
+const PENDING_CHANGE_CAP = 8_000;
+const DECIDED_BY: Partial<Record<DecisionSource, DecisionRecord["by"]>> = {
+  rule: "rule",
+  auto: "reviewer",
+  manual: "user",
+  unanswered: "nobody",
+};
+const AFTER_DENIAL = "approved after a denial";
 const NO_WORKAROUND =
   "Do not try to reach the same effect another way. If the task needs this, explain to the user what you want to do and why, and let them decide.";
 const CARRY_ON = "Continue with what does not need this call, and list at the end what was denied and why you wanted it.";
@@ -182,18 +198,24 @@ export class Gate {
       input: structuredClone(input),
       shape,
       target: describeTarget(event.toolName, input, shape),
-      results: [],
+      made: [],
       verdicts: new Map(),
     };
     this.calls.set(call.id, call);
+    const parent = call.parent === undefined ? undefined : this.calls.get(call.parent);
+    parent?.made.push({ id: call.id, what: `${call.tool} ${brief(call.target, 200)}`, outcome: "not finished" });
 
     const shell = shape.shell ? await this.shellState(call) : undefined;
     const { verdict, reused } = await this.verdictFor(call, tool, shell, signal);
     this.log(call, verdict, shell, reused, Date.now() - startedAt);
+    this.keepDecision(call, verdict, reused);
+    call.cleared = verdict.decision === "allow";
 
     if (verdict.decision === "deny") {
       if (verdict.source !== "unanswered" || !signal?.aborted) {
         this.lastDenial = {
+          callId: call.id,
+          parentId: call.parent,
           key: callKey(call),
           tool: call.tool,
           target: call.target,
@@ -262,7 +284,7 @@ export class Gate {
     const approval = shared.approvals.find(({ key, used }) => !used && key === callKey(call));
     if (approval) {
       approval.used = true;
-      return { decision: "allow", source: "manual", manual: { choice: "approved after a denial" }, opinions };
+      return { decision: "allow", source: "manual", manual: { choice: AFTER_DENIAL }, opinions };
     }
     if (action === "allow") {
       // The job moves on. A script by itself doesn't: its calls count.
@@ -481,14 +503,14 @@ export class Gate {
   ): Promise<ReviewResult> {
     const { ctx, shared, role, reviewer, sessionId, onUsage } = this.options;
     const main = role === "child" ? shared.main : undefined;
+    const { questionTools } = this.config.reviewer;
+    const transcript = collectTranscript(ctx.sessionManager.getBranch(), { writtenBy: role === "main" ? "user" : "agent", questionTools });
+    const mainTranscript = main ? collectTranscript(main.history(), { questionTools }) : undefined;
     return reviewer.review({
       config: this.config.reviewer,
-      action: this.plannedAction(call, tool, shell, askedBecause),
-      context: {
-        transcript: collectTranscript(ctx.sessionManager.buildSessionProjection().messages, role === "main" ? "user" : "agent"),
-        mainTranscript: main ? collectTranscript(main.messages()) : undefined,
-        approvals: shared.approvals.map(({ summary }) => summary),
-      },
+      action: this.plannedAction(call, tool, shell, askedBecause, transcript),
+      context: { transcript, mainTranscript },
+      access: this.checkAccess(call, transcript, mainTranscript),
       registry: ctx.modelRegistry as unknown as ModelRegistryLike,
       sessionModel: ctx.model,
       sessionId,
@@ -504,9 +526,14 @@ export class Gate {
     tool: ToolInfo | undefined,
     shell: ShellState | undefined,
     askedBecause: string[],
+    { callNumbers, unfinished }: CollectedTranscript,
   ): PlannedAction {
     const { unsandboxed: _, justification: __, ...shellArguments } = call.input;
+    const number = callNumbers.get(call.id);
+    const others = unfinished.filter((n) => n !== number && n !== callNumbers.get(call.parent ?? ""));
     const action: PlannedAction = {
+      ...(number === undefined ? {} : { call: number }),
+      ...(others.length ? { not_finished: others } : {}),
       tool: {
         name: call.tool,
         ...(tool && tool.sourceInfo.source !== "builtin" && call.tool !== "bash"
@@ -520,13 +547,61 @@ export class Gate {
     if (shell) action.sandbox = this.describeSandbox(shell);
     if (askedBecause.length) action.user_will_be_asked_because = askedBecause;
     const parent = call.parent === undefined ? undefined : this.calls.get(call.parent);
+    const parentNumber = parent && callNumbers.get(parent.id);
+    const from = parentNumber === undefined ? {} : { call: parentNumber };
     if (parent?.tool === "codemode") {
-      action.script = { source: String(parent.input.code ?? ""), results_so_far: parent.results };
+      const calls = parent.made.filter(({ id }) => id !== call.id).map(({ what, outcome }) => `${what}: ${outcome}`);
+      const more = calls.length - CALLS_SHOWN;
+      action.script = {
+        ...from,
+        source: String(parent.input.code ?? ""),
+        calls_so_far: more > 0 ? [`(${more} earlier calls)`, ...calls.slice(-CALLS_SHOWN)] : calls,
+      };
     } else if (parent) {
-      action.called_by = { tool: parent.tool, arguments: parent.input };
+      action.called_by = { ...from, tool: parent.tool, arguments: parent.input };
     }
     if (this.options.role !== "main") action.requested_by = "subagent";
     return action;
+  }
+
+  /**
+   * What the reviewer may open: what your rules let the agent read without
+   * asking, and beyond that only a path the call itself spells out. A rule that
+   * says `auto`, `ask` or `deny` keeps a path closed either way.
+   */
+  private checkAccess(call: Call, ...transcripts: (CollectedTranscript | undefined)[]): CheckAccess {
+    const { cwd } = this.options.ctx;
+    const places = { cwd, home: this.home };
+    const skillFiles = transcripts.flatMap((transcript) => transcript?.skillFiles ?? []);
+    return {
+      ...places,
+      refuse: (path) => {
+        const { rule } = this.policy.path("read", path);
+        if (rule?.action === "allow") return undefined;
+        if (rule) return "the user's rules keep it closed to you";
+        if (skillFiles.includes(path) || namesPath(call.input, path, places)) return undefined;
+        return "it is outside the project, and the call does not spell out this path";
+      },
+      pendingChange: (path) => this.pendingChange(call, path, transcripts[0]),
+    };
+  }
+
+  /** Pi clears all calls of one message before it runs any of them. */
+  private pendingChange(call: Call, path: string, transcript: CollectedTranscript | undefined): PendingChange | undefined {
+    const real = realPath(path);
+    const changes = [...this.calls.values()].filter(
+      ({ id, cleared, ended, shape }) =>
+        id !== call.id && cleared && !ended && shape.paths.some((target) => target.surface === "write" && realPath(target.path) === real),
+    );
+    const last = changes.at(-1);
+    if (!last) return undefined;
+    const number = transcript?.callNumbers.get(last.id);
+    return {
+      call: number === undefined ? `Another ${last.tool} call` : `Call [${number}]`,
+      ...(last.tool === "write" && typeof last.input.content === "string"
+        ? { content: last.input.content }
+        : { change: changes.map(({ input }) => truncateMiddle(safeJson(input), PENDING_CHANGE_CAP)).join("\n") }),
+    };
   }
 
   private describeSandbox(shell: ShellState): SandboxView {
@@ -635,6 +710,7 @@ export class Gate {
         opinions,
         review,
         manual,
+        ...(answer.note ? { note: answer.note } : {}),
       };
     }
     if (answer.choice !== "once") {
@@ -661,14 +737,34 @@ export class Gate {
 
   // ── After the call ───────────────────────────────────────────────────────
 
-  /** Keep what a script's calls returned: Pi leaves it out of the transcript. */
-  noteResult(callId: string, text: string, isError: boolean): void {
-    const call = this.calls.get(callId);
+  /** Keep how a script's calls ended: Pi leaves them out of the transcript. */
+  noteOutcome(callId: string, isError: boolean): void {
+    const made = this.madeBy(this.calls.get(callId));
+    // A denied call has a result as well. It says nothing new.
+    if (made?.outcome === "not finished") made.outcome = isError ? "failed, and may have partly run" : "ok";
+  }
+
+  private madeBy(call: Call | undefined): Call["made"][number] | undefined {
     const parent = call?.parent === undefined ? undefined : this.calls.get(call.parent);
-    if (!call || !parent) return;
-    const shown = text.length > RESULT_CAP ? `${text.slice(0, RESULT_CAP)}… (${text.length - RESULT_CAP} more characters)` : text;
-    parent.results.push(`${call.tool} ${brief(call.target, 200)} → ${isError ? "[error] " : ""}${shown}`);
-    if (parent.results.length > RESULTS_KEPT) parent.results.shift();
+    return parent?.made.find(({ id }) => id === call?.id);
+  }
+
+  /** The agent sees a denial as the result of the call. The reviewer sees no results, so it gets a record. */
+  private keepDecision(call: Call, { decision, source, manual, note }: Verdict, reused: boolean): void {
+    const made = this.madeBy(call);
+    if (made && decision === "deny") made.outcome = source === "manual" ? "denied by the user" : "denied";
+    const by = DECIDED_BY[source];
+    // You hear about approvals after a denial when you give them, not when they are used.
+    if (!by || (decision === "allow" && by !== "user") || manual?.choice === AFTER_DENIAL) return;
+    if (call.parent !== undefined && (by !== "user" || reused)) return;
+    this.options.recordDecision?.({
+      callId: call.id,
+      decision,
+      by,
+      ...(decision === "allow" ? { scope: manual?.choice === "once" ? "once" : "rule" } : {}),
+      ...(note ? { note } : {}),
+      ...(call.parent === undefined ? {} : { nested: { parentId: call.parent, what: `${call.tool} ${brief(call.target)}` } }),
+    });
   }
 
   /** The wrapped command of a mapped third-party tool, once it has a result. */
@@ -838,8 +934,14 @@ export class Gate {
     }
     this.options.shared.approvals.push({
       key: denial.key,
-      summary: `${denial.tool}: ${denial.target}`,
       used: false,
+    });
+    this.options.recordDecision?.({
+      callId: denial.callId,
+      decision: "allow",
+      by: "user",
+      scope: "after-denial",
+      ...(denial.parentId === undefined ? {} : { nested: { parentId: denial.parentId, what: `${denial.tool} ${brief(denial.target)}` } }),
     });
     this.lastDenial = undefined;
     this.breaker.reset();
@@ -916,7 +1018,8 @@ function promptDetails(call: Call, shell: ShellState | undefined): string[] {
 }
 
 function reviewRecord(review: ReviewResult): ReviewRecord {
-  if (!review.ok) return { failure: review.failure, ...(review.model ? { model: review.model } : {}), ms: review.ms };
+  const checks = review.checks ? { checks: review.checks.map((check) => brief(check)) } : {};
+  if (!review.ok) return { failure: review.failure, ...(review.model ? { model: review.model } : {}), ...checks, ms: review.ms };
   const { outcome, riskLevel, userAuthorization, rationale } = review.assessment;
   return {
     outcome,
@@ -924,6 +1027,7 @@ function reviewRecord(review: ReviewResult): ReviewRecord {
     authorization: userAuthorization,
     reason: brief(rationale),
     model: review.model,
+    ...checks,
     ms: review.ms,
   };
 }

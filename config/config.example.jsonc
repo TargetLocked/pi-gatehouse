@@ -48,7 +48,11 @@
     // Left out: the model of the session. A small, fast one is usually enough.
     // "model": "openrouter/some/model",
     "thinkingLevel": "off",
-    "timeoutMs": 60000
+    "timeoutMs": 60000,
+    // How often the reviewer may read a file, list a folder or search before it answers.
+    "checkRounds": 3
+    // Tools that ask you something. Their results count as your own words.
+    // "questionTools": ["question"]
     // "extraPolicy": "Pushing to branches that start with me/ is always fine."
   },
 

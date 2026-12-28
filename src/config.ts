@@ -40,6 +40,10 @@ export interface ReviewerConfig {
   timeoutMs: number;
   /** Character budget for the transcript sent to the reviewer. */
   maxTranscriptChars: number;
+  /** How often the reviewer may look something up before it has to answer. 0 turns that off. */
+  checkRounds: number;
+  /** Tools whose results are your own answers, so the reviewer counts them as your words. */
+  questionTools: string[];
   /** Retries of a transient failure (429, 5xx, network), all within `timeoutMs`. */
   maxRetries: number;
   /** A Markdown file that replaces the bundled security policy. */
@@ -106,6 +110,8 @@ export function defaultConfig(): GatehouseConfig {
       thinkingLevel: "off",
       timeoutMs: 60_000,
       maxTranscriptChars: 60_000,
+      checkRounds: 3,
+      questionTools: [],
       maxRetries: 2,
     },
     sandbox: { enabled: true, ifUnavailable: "ask", unsandboxed: "ask", runtime: {} },
@@ -230,7 +236,12 @@ function readReviewer(value: unknown, into: ReviewerConfig, reader: Reader): voi
         into[key] = reader.integer(v, name, 1) ?? into[key];
         break;
       case "maxRetries":
-        into.maxRetries = reader.integer(v, name, 0) ?? into.maxRetries;
+      case "checkRounds":
+        into[key] = reader.integer(v, name, 0) ?? into[key];
+        break;
+      case "questionTools":
+        if (Array.isArray(v) && v.every((tool) => typeof tool === "string" && tool)) into.questionTools = v;
+        else reader.issue(`${name} must be a list of tool names`);
         break;
       case "policyFile":
         if (typeof v === "string" && v) into.policyFile = resolveFrom(dirname(reader.file), v);

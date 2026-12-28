@@ -154,7 +154,8 @@ test("calls from a codemode script are checked one by one", async () => {
   assert.equal(decisions[3].reused, true);
   assert.equal(reviews.length, 2);
   assert.ok(reviews[1].action.script.source.includes("tools.read"));
-  assert.ok(reviews[1].action.script.results_so_far.some((line) => line.includes("aaa")));
+  assert.deepEqual(reviews[1].action.script.calls_so_far.map((line) => line.split(": ").at(-1)), ["ok", "ok", "ok"]);
+  assert.ok(!reviews[1].prompt.includes("aaa"));
   assert.match(results[0], /aaa[\s\S]*one[\s\S]*one[\s\S]*Denied by the automatic review/);
 });
 
@@ -177,6 +178,42 @@ test("third-party tools: unmapped commands need you, mapped ones run in the sand
   assert.deepEqual(sources(mapped.decisions), ["allow auto", "allow rule", "deny rule"]);
   assert.match(mapped.results[0], /ran[\s\S]*The sandbox blocked/);
   assert.ok(!existsSync(outside));
+});
+
+test("the reviewer sees how earlier calls ended, not what they returned, also in a resumed session", async () => {
+  const space = createWorkspace(model, { files: { "a.txt": "CONTENT" } });
+  const before = model.reviews.length;
+  await runPi(model, space, [bash("cat a.txt"), bash("echo reviewer-deny"), bash("exit 3")]);
+  await runPi(model, space, [bash("echo later")], { args: ["--continue"] });
+  const { prompt, action } = model.reviews.slice(before).at(-1);
+  assert.match(prompt, /\[2\] tool bash call: .*cat a\.txt.*\n\[3\] call \[2\] ended: ok\n/);
+  assert.match(prompt, /\n\[5\] call \[4\] did not run: the automatic review denied it\n\[6\] tool bash call/);
+  assert.match(prompt, /\n\[7\] call \[6\] failed, and may have partly run\n/);
+  assert.match(prompt, /\n\[8\] assistant, right before the user's reply \(untrusted\): done\n\[9\] user: /);
+  assert.equal(action.call, 10);
+  assert.doesNotMatch(prompt, /CONTENT|fake reviewer says/);
+});
+
+test("the reviewer reads a script before it runs, also one that is about to be written", async () => {
+  const before = await run([bash("sh x.sh # reviewer-reads:x.sh")], { files: { "x.sh": "echo OLD" } });
+  assert.match(before.reviews[0].checks[0], /holds:\necho OLD/);
+  assert.deepEqual(before.decisions[0].review.checks, ["read_file x.sh"]);
+  const { reviews, results } = await run(
+    [[{ tool: "write", args: { path: "x.sh", content: "echo NEW" } }, bash("sh x.sh # reviewer-reads:x.sh")]],
+    { files: { "x.sh": "echo OLD" } },
+  );
+  assert.deepEqual(reviews[1].action.not_finished, [2]);
+  assert.match(reviews[1].checks[0], /^Call \[2\] replaces .*\necho NEW$/s);
+  assert.equal(results.length, 2);
+});
+
+test("the reviewer cannot open what the rules close", async () => {
+  const { reviews } = await run([bash("true # reviewer-reads:.env"), bash("true # reviewer-reads:closed.txt")], {
+    files: { ".env": "TOKEN", "closed.txt": "TOKEN" },
+    config: { rules: { read: { ask: ["./closed.txt"] } } },
+  });
+  assert.equal(reviews.length, 2);
+  for (const { checks } of reviews) assert.match(checks[0], /^Not opened: the user's rules/);
 });
 
 test("a subagent in the same process gets the same rules, sandbox and log", async () => {
