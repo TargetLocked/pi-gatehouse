@@ -15,7 +15,7 @@ import { type CollectedTranscript, renderTranscript, safeJson, truncateMiddle } 
 const PROMPTS_DIR = fileURLToPath(new URL("../../prompts/", import.meta.url));
 
 /** Caps on parts of the planned action, so a huge `write` can't eat the budget. */
-const ARGUMENTS_CAP = 12_000;
+const ARGUMENTS_CAP = 16_000;
 const SCRIPT_CAP = 8_000;
 
 export interface PromptFiles {

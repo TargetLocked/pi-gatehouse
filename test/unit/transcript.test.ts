@@ -5,7 +5,7 @@ import { type CollectOptions, collectTranscript, renderTranscript } from "../../
 import { decided, other, returned, said, wrote } from "./helpers";
 
 type Entry = ReturnType<typeof said>;
-const render = (path: Entry[], options?: CollectOptions, budget = 60_000) =>
+const render = (path: Entry[], options?: CollectOptions, budget = 120_000) =>
   renderTranscript(collectTranscript(path, options).entries, budget)
     .map(({ text }) => text)
     .join("");
@@ -136,7 +136,7 @@ describe("the transcript's budget", () => {
 
   it("shortens pastes before it drops a short message", () => {
     const text = render([said("Never delete backups."), ...Array.from({ length: 12 }, (_, i) => paste(i)), said("go")]);
-    expect(text.length).toBeLessThan(31_000);
+    expect(text.length).toBeLessThan(80_500);
     expect(text).toContain("user: Never delete backups.");
     for (let i = 0; i < 12; i++) expect(text).toContain(`user: paste ${i} `);
     expect(text).not.toContain("omitted_entries");
@@ -144,10 +144,10 @@ describe("the transcript's budget", () => {
 
   it("keeps the latest message long, and the first one when others must go", () => {
     const many = Array.from({ length: 400 }, (_, i) => said(`note ${i} ${"y".repeat(200)}`));
-    const text = render([said("THE TASK"), ...many, said(`LATEST ${"z".repeat(7_000)}`)]);
-    expect(text.length).toBeLessThan(31_000);
+    const text = render([said("THE TASK"), ...many, said(`LATEST ${"z".repeat(19_000)}`)]);
+    expect(text.length).toBeLessThan(80_500);
     expect(text).toContain("user: THE TASK");
-    expect(text).toContain("z".repeat(7_000));
+    expect(text).toContain("z".repeat(19_000));
     expect(text).toMatch(/<truncated omitted_entries=\d+ \/>/);
   });
 
@@ -157,6 +157,7 @@ describe("the transcript's budget", () => {
     expect(text).toContain("user: THE TASK");
     expect(text).toContain('{"command":"199 ');
     expect(text).not.toContain('{"command":"0 ');
+    expect(text.length).toBeLessThan(40_500);
   });
 
   it("keeps the start the same for many calls in a row, so it can be cached", () => {

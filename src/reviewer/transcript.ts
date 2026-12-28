@@ -67,24 +67,29 @@ export interface DecisionRecord {
   nested?: { parentId: string; what: string };
 }
 
-/** Per-entry character caps, before the overall budget applies. */
+/**
+ * Per-entry character caps, before the overall budget applies. Codex counts
+ * tokens as four bytes: 1,000 for a call or a result, 5,000 for a message.
+ */
 const ENTRY_CAPS: Record<EntryKind, number> = {
-  user: 8_000,
+  user: 20_000,
   user_shell: 2_000,
-  user_skill: 8_000,
-  user_answer: 8_000,
+  user_skill: 20_000,
+  user_answer: 20_000,
   user_decision: 2_000,
   reply_context: 2_000,
-  parent_agent: 6_000,
-  tool_call: 3_000,
+  parent_agent: 20_000,
+  tool_call: 4_000,
   outcome: 4_000,
   notice: 500,
 };
 
 /** Tried in turn when the user's part is over its budget. The longest entries are mostly pastes, so they shrink first. */
-const SHORTER_CAPS = [4_000, 2_000, 1_000, 500, 250];
+const SHORTER_CAPS = [8_000, 4_000, 2_000, 1_000, 500, 250];
 const PROJECT_INSTRUCTIONS_CAP = 20_000;
 const ENTRIES_PER_CHUNK = 10;
+/** The part of the budget for what the user said, as in Codex. */
+const USERS_SHARE = 2 / 3;
 
 type AnyMessage = { role?: unknown } & Record<string, unknown>;
 
@@ -240,22 +245,25 @@ export interface TranscriptChunk {
 }
 
 /**
- * Render the log within `budget` characters. Half of it is for what the user
+ * Render the log within `budget` characters. Two thirds are for what the user
  * said and decided, where long entries are shortened before any is dropped.
- * The other half is for what the agent did, where the oldest entries go first.
+ * The rest is for what the agent did, where the oldest entries go first.
  */
 export function renderTranscript(entries: readonly TranscriptEntry[], budget: number): TranscriptChunk[] {
   if (entries.length === 0) return [{ text: "<no transcript entries />\n", settled: false }];
-  const half = Math.floor(budget / 2);
-  const rendered = entries.map((entry, i) => renderEntry(i + 1, entry, Math.min(ENTRY_CAPS[entry.kind], half)));
+  const usersRoom = Math.floor(budget * USERS_SHARE);
+  const agentsRoom = budget - usersRoom;
   const isUsers = ({ kind }: TranscriptEntry) => kind.startsWith("user") || kind === "reply_context" || kind === "parent_agent";
+  const rendered = entries.map((entry, i) =>
+    renderEntry(i + 1, entry, Math.min(ENTRY_CAPS[entry.kind], isUsers(entry) ? usersRoom : agentsRoom)),
+  );
   const all = entries.map((_, i) => i);
   const users = all.filter((i) => isUsers(entries[i] as TranscriptEntry));
   const agents = all.filter((i) => !isUsers(entries[i] as TranscriptEntry));
   const size = (list: number[]) => list.reduce((sum, i) => sum + (rendered[i] as string).length, 0);
 
   for (const cap of SHORTER_CAPS) {
-    if (size(users) <= half) break;
+    if (size(users) <= usersRoom) break;
     // The latest message is what the agent works on now, so it stays whole.
     for (const i of users.slice(0, -1)) {
       const entry = entries[i] as TranscriptEntry;
@@ -265,12 +273,14 @@ export function renderTranscript(entries: readonly TranscriptEntry[], budget: nu
 
   const dropped = new Set<number>();
   // The first message usually sets the task, so it goes last.
-  for (const list of [users.slice(1), agents]) {
-    const room = list === agents ? half : half - size(users.slice(0, 1));
+  for (const [list, room] of [
+    [users.slice(1), usersRoom - size(users.slice(0, 1))],
+    [agents, agentsRoom],
+  ] as const) {
     const over = size(list) - room;
     if (over <= 0) continue;
     // Drop a good part at once. The start then stays the same for a while.
-    const step = Math.max(1, Math.floor(half / 4));
+    const step = Math.max(1, Math.floor(room / 4));
     const goal = Math.ceil(over / step) * step;
     let gone = 0;
     for (const i of list.slice(0, -1)) {

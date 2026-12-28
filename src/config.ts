@@ -109,7 +109,7 @@ export function defaultConfig(): GatehouseConfig {
       enabled: true,
       thinkingLevel: "off",
       timeoutMs: 60_000,
-      maxTranscriptChars: 60_000,
+      maxTranscriptChars: 120_000,
       checkRounds: 3,
       questionTools: [],
       maxRetries: 2,
