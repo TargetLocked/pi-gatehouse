@@ -27,6 +27,12 @@ describe("redact", () => {
     expect(redact("npm run test -- --token-limit=5 src/tokens.ts")).toContain("src/tokens.ts");
     expect(redact("git commit -m 'fix login'")).toBe("git commit -m 'fix login'");
   });
+
+  it.each(["r", "a-", "a.", "token", "-", "https://"])("is quick on a long run of %j", (piece) => {
+    const start = performance.now();
+    redact(piece.repeat(50_000 / piece.length));
+    expect(performance.now() - start).toBeLessThan(500);
+  });
 });
 
 describe("AuditLog", () => {
