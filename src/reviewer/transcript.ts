@@ -87,7 +87,7 @@ const ENTRY_CAPS: Record<EntryKind, number> = {
 /** Tried in turn when the user's part is over its budget. The longest entries are mostly pastes, so they shrink first. */
 const SHORTER_CAPS = [8_000, 4_000, 2_000, 1_000, 500, 250];
 const PROJECT_INSTRUCTIONS_CAP = 20_000;
-const ENTRIES_PER_CHUNK = 10;
+const ENTRIES_PER_CHUNK = 4;
 /** The part of the budget for what the user said, as in Codex. */
 const USERS_SHARE = 2 / 3;
 
@@ -273,14 +273,15 @@ export function renderTranscript(entries: readonly TranscriptEntry[], budget: nu
 
   const dropped = new Set<number>();
   // The first message usually sets the task, so it goes last.
-  for (const [list, room] of [
-    [users.slice(1), usersRoom - size(users.slice(0, 1))],
-    [agents, agentsRoom],
+  for (const [list, room, share] of [
+    [users.slice(1), usersRoom - size(users.slice(0, 1)), 1 / 4],
+    [agents, agentsRoom, 1 / 2],
   ] as const) {
     const over = size(list) - room;
     if (over <= 0) continue;
-    // Drop a good part at once. The start then stays the same for a while.
-    const step = Math.max(1, Math.floor(room / 4));
+    // Drop a good part at once. The start then stays the same for a while, and
+    // providers can reuse it.
+    const step = Math.max(1, Math.floor(room * share));
     const goal = Math.ceil(over / step) * step;
     let gone = 0;
     for (const i of list.slice(0, -1)) {

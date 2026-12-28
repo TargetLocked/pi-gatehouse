@@ -165,11 +165,12 @@ describe("the transcript's budget", () => {
     let previous = "";
     let changes = 0;
     for (let i = 0; i < 300; i++) {
-      path.push(wrote("", [`${i}`, "bash", { command: `${i} ${"c".repeat(300)}` }]), returned(`${i}`, ""));
+      path.push(wrote("", [`${i}`, "bash", { command: `${i}` }]), returned(`${i}`, "r".repeat(1_000)));
       const text = render(path);
       if (!text.startsWith(previous)) changes++;
       previous = text;
     }
-    expect(changes).toBeLessThan(15);
+    // 300 results of 1,000 characters, and room for 20,000 new ones after each change.
+    expect(changes).toBeLessThan(17);
   });
 });

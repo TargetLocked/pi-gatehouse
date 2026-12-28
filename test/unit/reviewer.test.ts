@@ -99,8 +99,8 @@ describe("the prompt", () => {
     const history = Array.from({ length: 25 }, (_, i) => said(`message ${i}`));
     const first = buildUserMessage({ transcript: collectTranscript(history) }, action, 60_000);
     const next = buildUserMessage({ transcript: collectTranscript([...history, said("more")]) }, { ...action, cwd: "/x" }, 60_000);
-    expect(first.settled).toBe(3); // The introduction and twenty messages.
-    expect(next.blocks.slice(0, 3)).toEqual(first.blocks.slice(0, 3));
+    expect(first.settled).toBe(7); // The introduction and 24 messages, four in a block.
+    expect(next.blocks.slice(0, 7)).toEqual(first.blocks.slice(0, 7));
   });
 });
 
