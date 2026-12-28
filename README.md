@@ -90,7 +90,7 @@ The reviewer judges how risky a call is and how clearly you asked for it. It see
 - The names of the skills you ran and what you typed after them. The text of a skill doesn't count as your words.
 - Your project instructions and the exact call.
 
-It can also read files, list folders and search for a text before it answers, for example to see what a script does. It can open what your `read` rules let the agent read without asking, plus a path that the call itself spells out. Places with an `auto`, `ask` or `deny` rule stay closed, and so do `.env` files. What it opens goes to the reviewer's model, with values that look like secrets masked.
+It can also read files, list folders and search for a text before it answers, for example to see what a script does. It can open what your `read` rules let the agent read without asking, plus a path that the call itself spells out. Places with an `auto`, `ask` or `deny` rule stay closed, and so do `.env` files. What it opens goes to the reviewer's model.
 
 The prompt is based on the auto review in [Codex](https://github.com/openai/codex).
 

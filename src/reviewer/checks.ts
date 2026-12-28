@@ -15,7 +15,6 @@ import { isAbsolute, join, relative } from "node:path";
 import type { Tool, ToolCall } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 
-import { redact } from "../audit/redact";
 import { expandPath, realPath } from "../rules/paths";
 
 export interface CheckAccess {
@@ -97,7 +96,7 @@ export async function runCheck(call: Pick<ToolCall, "name" | "arguments">, acces
       default:
         return wrong(`There is no check named ${call.name}.`);
     }
-    return { text: redact(text), isError: false };
+    return { text, isError: false };
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
     if (code === "ENOENT" || code === "ENOTDIR") {

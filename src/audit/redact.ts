@@ -2,8 +2,8 @@
 
 const MASK = "[redacted]";
 
-// Each pattern has to take linear time. Commands and tool results can hold a
-// long run of letters, such as base64, and a pattern that is tried again from
+// Each pattern has to take linear time. A command can hold a long run of
+// letters, such as base64, and a pattern that is tried again from
 // every letter of it would stop Pi for seconds. So a run is tried from its
 // start only.
 const PATTERNS: [RegExp, string][] = [

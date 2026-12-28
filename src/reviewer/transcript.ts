@@ -21,8 +21,6 @@
 
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 
-import { redact } from "../audit/redact";
-
 export type EntryKind =
   | "user"
   | "user_shell"
@@ -166,7 +164,7 @@ export function collectTranscript(path: readonly SessionEntry[], options: Collec
       add("user_answer", `user answered ${callRef(id)}`, contentText(message.content));
       return;
     }
-    const text = maskedText(message);
+    const text = contentText(message.content).trim();
     const ending = message.isError ? "failed, and may have partly run" : "ended: ok";
     add("outcome", `${callRef(id)} ${ending}${text ? ", and returned (untrusted)" : ""}`, text);
   };
@@ -224,15 +222,6 @@ export function collectTranscript(path: readonly SessionEntry[], options: Collec
     unfinished: [...unfinished].map((id) => callNumbers.get(id) as number),
     skillFiles,
   };
-}
-
-/** Every review reads the whole session again, so each result is masked only once. */
-const masked = new WeakMap<AnyMessage, string>();
-
-function maskedText(message: AnyMessage): string {
-  const text = masked.get(message) ?? redact(contentText(message.content)).trim();
-  masked.set(message, text);
-  return text;
 }
 
 /**

@@ -83,15 +83,13 @@ describe("the reviewer's transcript", () => {
     ]);
   });
 
-  it("shortens a long result, masks secrets in it, and says nothing about an empty one", () => {
-    const secret = `sk-ant-${"a1B2".repeat(10)}`;
+  it("shortens a long result, and says nothing about an empty one", () => {
     const text = render([
       wrote("", ["a", "x", {}], ["b", "x", {}]),
-      returned("a", `START key ${secret} ${"x".repeat(9_000)} END`),
+      returned("a", `START ${"x".repeat(9_000)} END`),
       returned("b", ""),
     ]);
     expect(text).toMatch(/\[3\] call \[1\] ended: ok, and returned \(untrusted\): START .*<truncated omitted_chars=\d+ \/>.* END\n/);
-    expect(text).not.toContain(secret);
     expect(text.length).toBeLessThan(4_300);
     expect(text).toMatch(/\[4\] call \[2\] ended: ok\n$/);
   });

@@ -14,7 +14,6 @@ const cwd = folder({
   "closed/c.txt": "needle",
   "node_modules/d.txt": "needle",
   "bin.dat": "a\0b",
-  "keys.txt": "token = ghp_abcdefghijklmnopqrstuvwxyz012345",
 });
 const access: CheckAccess = {
   cwd,
@@ -34,8 +33,7 @@ describe("read_file", () => {
     expect((await check("read_file", { path: "long.txt", first_line: next })).text).toContain(`holds:\nline ${next}\n`);
   });
 
-  it("masks secrets and does not print a binary file", async () => {
-    expect((await check("read_file", { path: "keys.txt" })).text).not.toContain("ghp_");
+  it("does not print a binary file", async () => {
     expect((await check("read_file", { path: "bin.dat" })).text).toContain("binary file of 3 bytes");
   });
 
