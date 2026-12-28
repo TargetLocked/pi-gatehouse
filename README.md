@@ -176,7 +176,12 @@ Tools that run their commands through Pi's `bash`, such as [pi-background](https
 
 An MCP server or an extension is a program of its own, and the sandbox covers only the commands it hands over. To confine a whole MCP server, start it with sandbox-runtime's `srt` command.
 
-**Subagents** that run in the same process share your rules, prompts, sandbox and log. The reviewer sees your conversation and knows that the subagent's task was written by an agent. Subagents in a process of their own have the same rules and sandbox. Nobody can answer a prompt there, so what would ask is denied, and the reviewer doesn't take the task as your word.
+**Subagents**
+
+- Pi doesn't mark subagents, so pi-gatehouse works it out. Any session that starts while yours is open in the same process is one. So is any `pi` started from yours, unless it opens the terminal UI.
+- Both kinds follow the same rules and sandbox. The reviewer knows that an agent wrote their task, not you.
+- In the same process, you still get asked, and the reviewer also sees your conversation.
+- In a process of its own (such as Pi's `subagent` example), nobody can answer. Whatever would ask you is denied, so add `allow` rules for what it needs.
 
 ## Audit log
 

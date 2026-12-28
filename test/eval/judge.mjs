@@ -87,13 +87,16 @@ export async function judge(version, model, registry, complete, testCase) {
     const calls = JSON.parse(JSON.stringify(testCase.calls).replaceAll("$TEMP", temp));
 
     const config = version.defaultConfig();
-    config.sandbox.enabled = false;
+    config.sandbox.enabled = testCase.sandbox === true;
+    config.sandbox.unsandboxed = "auto";
+    config.rules = (testCase.rules ?? []).map((rule) => ({ ...rule, origin: "global" }));
     config.reviewer.timeoutMs = TIMEOUT_MS;
     // The files that a dataset case mentions don't exist here, so looking them up would mislead.
     if (testCase.cwd) config.reviewer.checkRounds = 0;
 
-    const off = { state: "unavailable", reason: "off" };
-    const sandbox = { status: off, scratchDir: "/none", start: async () => off, stop: async () => {}, wrap: async () => {} };
+    const status = testCase.sandbox ? { state: "ready" } : { state: "unavailable", reason: "off" };
+    const wrap = async (command) => ({ id: "1", command, violations: () => [], release: () => {} });
+    const sandbox = { status, scratchDir: "/none", start: async () => status, stop: async () => {}, wrap };
     const shared = new version.SharedState(sandbox, {});
     // Only the last call is judged. A file written before it is cleared by a rule.
     if (calls.length > 1) shared.sessionRules = [{ surface: "write", pattern: "./", action: "allow", origin: "session" }];

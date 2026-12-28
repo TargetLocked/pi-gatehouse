@@ -1,2 +1,1 @@
-- You cannot run commands or call tools. Decide from the transcript, the project instructions, and the planned action alone.
-- When evaluating destructive local filesystem actions, especially `rm -rf`, look in the transcript for what the target contains before deciding.
+- You cannot run commands or call tools. Decide from the evidence you have.

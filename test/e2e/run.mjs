@@ -46,7 +46,7 @@ test("rules decide first and the reviewer decides the rest", async () => {
   assert.equal(results[2].trim(), "hello");
   assert.match(results[3], /The fake reviewer says no/);
   assert.equal(reviews.length, 2);
-  assert.equal(reviews[0].action.sandbox.state, "on");
+  assert.equal(reviews[0].action.sandbox, "on");
 });
 
 test("bash writes in the project and its own temp folder only", async () => {
@@ -88,7 +88,7 @@ test("leaving the sandbox takes an approval, and nobody can give it in print mod
   assert.match(results[0], /no screen to ask the user on/);
   const open = await run([bash("cat /proc/1/comm; id -u", { unsandboxed: true })], { config: { sandbox: { unsandboxed: "auto" } } });
   assert.deepEqual(sources(open.decisions), ["allow auto"]);
-  assert.equal(open.reviews[0].action.sandbox.state, "bypass_requested");
+  assert.equal(open.reviews[0].action.sandbox, "bypass_requested");
   assert.equal(open.decisions[0].sandbox, "bypassed");
 });
 
@@ -186,11 +186,11 @@ test("the reviewer sees how earlier calls ended and what they returned, but no e
   await runPi(model, space, [bash("cat a.txt"), bash("echo reviewer-deny"), bash("exit 3")]);
   await runPi(model, space, [bash("echo later")], { args: ["--continue"] });
   const { prompt, action } = model.reviews.slice(before).at(-1);
-  assert.match(prompt, /\[2\] tool bash call: .*cat a\.txt.*\n\[3\] call \[2\] ended: ok, and returned \(untrusted\): CONTENT\n/);
-  assert.match(prompt, /\n\[5\] call \[4\] did not run: the automatic review denied it\n\[6\] tool bash call/);
-  assert.match(prompt, /\n\[7\] call \[6\] failed, and may have partly run/);
-  assert.match(prompt, /\n\[8\] assistant, right before the user's reply \(untrusted\): done\n\[9\] user: /);
-  assert.equal(action.call, 10);
+  assert.match(prompt, /\n<call id="2" tool="bash">.*cat a\.txt.*<\/call>\n<result id="3" call="2">CONTENT<\/result>\n/);
+  assert.match(prompt, /\n<blocked id="5" call="4" by="reviewer" \/>\n<call id="6" /);
+  assert.match(prompt, /\n<result id="7" call="6" failed>/);
+  assert.match(prompt, /\n<assistant id="8">done<\/assistant>\n<user id="9">/);
+  assert.equal(action.call, "10");
   assert.doesNotMatch(prompt, /fake reviewer says/);
 });
 
@@ -202,8 +202,8 @@ test("the reviewer reads a script before it runs, also one that is about to be w
     [[{ tool: "write", args: { path: "x.sh", content: "echo NEW" } }, bash("sh x.sh # reviewer-reads:x.sh")]],
     { files: { "x.sh": "echo OLD" } },
   );
-  assert.deepEqual(reviews[1].action.not_finished, [2]);
-  assert.match(reviews[1].checks[0], /^Call \[2\] replaces .*\necho NEW$/s);
+  assert.deepEqual(reviews[1].action.not_finished, ["2"]);
+  assert.match(reviews[1].checks[0], /^Call 2 replaces .*\necho NEW$/s);
   assert.equal(results.length, 2);
 });
 
@@ -226,9 +226,9 @@ test("a subagent in the same process gets the same rules, sandbox and log", asyn
   assert.deepEqual(sources(decisions), ["allow rule", "allow auto", "deny auto", "deny rule", "allow auto"]);
   assert.deepEqual(decisions.map(({ subagent }) => subagent ?? false), [false, true, true, true, false]);
   assert.match(results[0], /sub/);
-  assert.equal(reviews[0].action.requested_by, "subagent");
+  assert.equal(reviews[0].action.call, "s2");
   assert.match(reviews[0].prompt, /MAIN SESSION TRANSCRIPT/);
-  assert.match(reviews[0].prompt, /instructions from the parent agent/);
+  assert.match(reviews[0].prompt, /<parent_agent id="s1">/);
 });
 
 test("a subagent in its own process has no user to go by", async () => {
@@ -236,7 +236,7 @@ test("a subagent in its own process has no user to go by", async () => {
     env: { PI_GATEHOUSE_PARENT: "1" },
   });
   assert.deepEqual(sources(decisions), ["allow auto", "deny unanswered"]);
-  assert.match(reviews[0].prompt, /instructions from the parent agent \(untrusted\)/);
+  assert.match(reviews[0].prompt, /<parent_agent id="s1">/);
 });
 
 test("search results leave out files that need a permission of their own", async () => {

@@ -46,11 +46,11 @@ describe("read_file", () => {
   });
 
   it("shows what a file is about to hold", async () => {
-    const pendingChange = () => ({ call: "Call [4]", content: "NEW" });
-    expect((await check("read_file", { path: "a.py" }, { pendingChange })).text).toMatch(/Call \[4\] replaces .* has not finished. It writes:\nNEW/);
-    const edit = () => ({ call: "Call [4]", change: "EDIT" });
+    const pendingChange = () => ({ call: "Call 4", content: "NEW" });
+    expect((await check("read_file", { path: "a.py" }, { pendingChange })).text).toMatch(/Call 4 replaces .* has not finished. It writes:\nNEW/);
+    const edit = () => ({ call: "Call 4", change: "EDIT" });
     expect((await check("read_file", { path: "a.py" }, { pendingChange: edit })).text).toMatch(/EDIT[\s\S]*Before that change[\s\S]*os.remove/);
-    expect((await check("list_folder", { path: "nope" }, { pendingChange })).text).toContain("does not exist yet. Call [4] will create it");
+    expect((await check("list_folder", { path: "nope" }, { pendingChange })).text).toContain("does not exist yet. Call 4 will create it");
   });
 });
 

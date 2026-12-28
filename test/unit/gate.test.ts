@@ -394,7 +394,33 @@ describe("what later reviews are told", () => {
     ];
     const t = setup({ history });
     await t.call("bash", { command: "python x.py" }, { id: "b" });
-    expect(t.reviews[0]?.action).toMatchObject({ call: 5, not_finished: [4] });
+    expect(t.reviews[0]?.action).toMatchObject({ call: "5", not_finished: ["4"] });
+  });
+
+  it("gives one word for the sandbox, and what your rules deny", async () => {
+    const t = setup({
+      config: rules(
+        rule("read", "~/.ssh", "deny"),
+        rule("read", "~/.config", "deny"),
+        rule("read", "~/.config/app", "allow"),
+        rule("read", "./asks", "ask"),
+        rule("hosts", "*.bad.io", "deny"),
+      ),
+    });
+    await t.call("bash", { command: "ls", timeout: null });
+    await t.call("bash", { command: "ls", unsandboxed: true, justification: "why" });
+    const [inside, outside] = t.reviews.map(({ action }) => action);
+    expect(inside).toMatchObject({
+      arguments: { command: "ls" },
+      sandbox: "on",
+      user_denies: { read: ["~/.ssh", "~/.config (except ~/.config/app)"], hosts: ["*.bad.io"] },
+    });
+    expect(inside?.arguments).not.toHaveProperty("timeout");
+    expect(outside).toMatchObject({ arguments: { justification: "why" }, sandbox: "bypass_requested" });
+    const plain = setup();
+    await plain.call("x", {});
+    expect(plain.reviews[0]?.action).not.toHaveProperty("user_denies");
+    expect(plain.reviews[0]?.action).not.toHaveProperty("sandbox");
   });
 });
 

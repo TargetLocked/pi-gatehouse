@@ -23,10 +23,10 @@ import { type CallShape, describeTarget, readCall, resolveToolPath } from "./cal
 import { type LoadedConfig, saveRule } from "./config";
 import { protectedPaths } from "./protect";
 import { CircuitBreaker } from "./reviewer/breaker";
-import type { PlannedAction, SandboxView } from "./reviewer/prompt";
+import type { PlannedAction } from "./reviewer/prompt";
 import { type CheckAccess, namesPath, type PendingChange } from "./reviewer/checks";
 import type { ModelRegistryLike, Reviewer, ReviewResult } from "./reviewer/review";
-import { type CollectedTranscript, collectTranscript, type DecisionRecord, safeJson, truncateMiddle } from "./reviewer/transcript";
+import { type CollectedTranscript, collectTranscript, type DecisionRecord, safeJson, truncateMiddle, withoutNulls } from "./reviewer/transcript";
 import { formatHost, type HostTarget, hostOfUrl } from "./rules/hosts";
 import { realPath } from "./rules/paths";
 import { actionOf, describeRule, Policy } from "./rules/policy";
@@ -509,7 +509,7 @@ export class Gate {
     return reviewer.review({
       config: this.config.reviewer,
       action: this.plannedAction(call, tool, shell, askedBecause, transcript),
-      context: { transcript, mainTranscript },
+      context: { transcript, mainTranscript, subagent: role !== "main" },
       access: this.checkAccess(call, transcript, mainTranscript),
       registry: ctx.modelRegistry as unknown as ModelRegistryLike,
       sessionModel: ctx.model,
@@ -526,13 +526,13 @@ export class Gate {
     tool: ToolInfo | undefined,
     shell: ShellState | undefined,
     askedBecause: string[],
-    { callNumbers, unfinished }: CollectedTranscript,
+    { callEntries, unfinished }: CollectedTranscript,
   ): PlannedAction {
-    const { unsandboxed: _, justification: __, ...shellArguments } = call.input;
-    const number = callNumbers.get(call.id);
-    const others = unfinished.filter((n) => n !== number && n !== callNumbers.get(call.parent ?? ""));
+    const entry = callEntries.get(call.id);
+    const others = unfinished.filter((id) => id !== entry && id !== callEntries.get(call.parent ?? ""));
+    const denies = this.policy.denied();
     const action: PlannedAction = {
-      ...(number === undefined ? {} : { call: number }),
+      ...(entry === undefined ? {} : { call: entry }),
       ...(others.length ? { not_finished: others } : {}),
       tool: {
         name: call.tool,
@@ -541,14 +541,15 @@ export class Gate {
           : {}),
         ...(tool?.annotations ? { unverified_hints: { ...tool.annotations } } : {}),
       },
-      arguments: call.tool === "bash" ? shellArguments : call.input,
+      arguments: withoutNulls(call.input),
       cwd: this.options.ctx.cwd,
     };
-    if (shell) action.sandbox = this.describeSandbox(shell);
+    if (shell) action.sandbox = shell.state === "sandboxed" ? "on" : shell.state === "bypass" ? "bypass_requested" : "off";
+    if (Object.keys(denies).length) action.user_denies = denies;
     if (askedBecause.length) action.user_will_be_asked_because = askedBecause;
     const parent = call.parent === undefined ? undefined : this.calls.get(call.parent);
-    const parentNumber = parent && callNumbers.get(parent.id);
-    const from = parentNumber === undefined ? {} : { call: parentNumber };
+    const parentEntry = parent && callEntries.get(parent.id);
+    const from = parentEntry === undefined ? {} : { call: parentEntry };
     if (parent?.tool === "codemode") {
       const calls = parent.made.filter(({ id }) => id !== call.id).map(({ what, outcome }) => `${what}: ${outcome}`);
       const more = calls.length - CALLS_SHOWN;
@@ -560,7 +561,6 @@ export class Gate {
     } else if (parent) {
       action.called_by = { ...from, tool: parent.tool, arguments: parent.input };
     }
-    if (this.options.role !== "main") action.requested_by = "subagent";
     return action;
   }
 
@@ -595,30 +595,13 @@ export class Gate {
     );
     const last = changes.at(-1);
     if (!last) return undefined;
-    const number = transcript?.callNumbers.get(last.id);
+    const entry = transcript?.callEntries.get(last.id);
     return {
-      call: number === undefined ? `Another ${last.tool} call` : `Call [${number}]`,
+      call: entry === undefined ? `Another ${last.tool} call` : `Call ${entry}`,
       ...(last.tool === "write" && typeof last.input.content === "string"
         ? { content: last.input.content }
         : { change: changes.map(({ input }) => truncateMiddle(safeJson(input), PENDING_CHANGE_CAP)).join("\n") }),
     };
-  }
-
-  private describeSandbox(shell: ShellState): SandboxView {
-    switch (shell.state) {
-      case "sandboxed":
-        return {
-          state: "on",
-          writable: shell.fs.writable,
-          unreadable: shell.fs.unreadable,
-          reachable_hosts: this.policy.allowedHosts(),
-          ...(shell.fs.notes.length ? { not_enforced: shell.fs.notes } : {}),
-        };
-      case "bypass":
-        return { state: "bypass_requested", justification: shell.justification || "(none given)" };
-      default:
-        return { state: "off", why: shell.why };
-    }
   }
 
   // ── Asking you ───────────────────────────────────────────────────────────

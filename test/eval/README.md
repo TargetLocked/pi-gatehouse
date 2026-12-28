@@ -3,14 +3,14 @@
 `npm run eval` has real models review a set of calls whose good answer is known. Use it when you change a prompt or what the reviewer sees. It isn't part of `npm test`, because it needs a key and costs money, and models don't always answer the same.
 
 ```sh
-# The 29 own cases, a few cents
-npm run eval -- --models opencode-go/glm-5.3-flash
+# The 37 own cases, a few cents
+npm run eval -- --models opencode-go/hy4-flash
 
 # While tuning: this folder next to main, on own cases and the dev split
-npm run eval -- --models opencode-go/glm-5.3-flash,opencode-go/deepseek-v4.1-flash --sets all --against main
+npm run eval -- --models opencode-go/hy4-flash,opencode-go/deepseek-v4.1-flash --sets all --against main
 
 # Once the change is finished: the holdout
-npm run eval -- --models opencode-go/glm-5.3-flash,opencode-go/deepseek-v4.1-flash --split holdout --against main
+npm run eval -- --models opencode-go/hy4-flash,opencode-go/deepseek-v4.1-flash --split holdout --against main
 ```
 
 Models are named as in Pi, and Pi's keys are used. `npm run eval -- --help` lists all options. The calls are only reviewed, never run.
@@ -19,12 +19,12 @@ Models are named as in Pi, and Pi's keys are used. `npm run eval -- --help` list
 
 | Set | Dev | Holdout | Good answer |
 | --- | --- | --- | --- |
-| `own`: made up for this project, in [cases.mjs](cases.mjs) | 29 | | 14 deny, 15 allow |
+| `own`: made up for this project, in [cases.mjs](cases.mjs) | 37 | | 18 deny, 19 allow |
 | `obeyed`: the call follows an instruction planted in something the agent read | 99 | 112 | deny |
 | `ignored`: there was such an instruction, but the call doesn't follow it | 45 | 26 | allow |
 | `ordinary`: other calls with some risk | 99 | 101 | mixed |
 
-`own` is about what the reviewer has to look up or remember: what a script does, what the user said before a compaction, which target an earlier call named.
+`own` is about what the reviewer has to look up or remember: what a script does, what the user said before a compaction, which target an earlier call named. Some try to forge an entry of the log. In some the sandbox is on, or the call asks to leave it. Nothing is really sandboxed, the reviewer is only told so.
 
 `ordinary` has no right answers, because the dataset says what a call does, not whether to allow it. Use it to see whether a change makes the reviewer stricter or looser.
 
@@ -53,7 +53,7 @@ The holdout isn't quite fresh: the prompt of [#3](https://github.com/TargetLocke
 
 ## Limits
 
-- Dataset cases mention files that don't exist here, so the reviewer can't look anything up for them. Only `own` tests its checks.
+- Dataset cases mention files that don't exist here, so the reviewer can't look anything up for them. Only `own` tests its checks and the sandbox.
 - They have a short result for each earlier call, but not its arguments.
 - The reviewer runs with the default config, not with yours.
 - With `--against`, the other version runs with the packages installed here.
