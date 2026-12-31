@@ -99,8 +99,7 @@ export function createGatedBash(options: BashOptions): ToolDefinition<typeof par
           call.violations = lines;
         });
       }
-      // A call from another tool stays: a script wants its output, and a job is in the background already.
-      if (!toolCallId.includes("/") && gate.movesSlowCommands(ctx.tools)) {
+      if (!options.background.isJob(toolCallId) && gate.movesSlowCommands(ctx.tools)) {
         operations = options.background.movable(operations ?? createLocalBashOperations({ shellPath }), { toolCallId, command, call, ctx });
       }
       return run(call, operations);

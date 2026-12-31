@@ -138,6 +138,14 @@ describe("slow commands", () => {
     t.slow.exit(0);
   });
 
+  it("knows the bash calls of bg_run jobs, which are in the background already", () => {
+    const background = new Background<string>();
+    background.claim("bg_run", "c1");
+    background.claim("codemode", "c2");
+    background.claim("bg_run", "c2/1");
+    expect(["c1/1", "c2/1/1", "c1", "c2/2"].map((id) => background.isJob(id))).toEqual([true, true, false, false]);
+  });
+
   it("gets a command that starts with sleep past bg_run", async () => {
     const t = start({ line: "sleep 5; make" });
     await t.result;

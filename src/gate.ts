@@ -19,7 +19,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { PromptAnswer, PromptRequest, RuleOffer } from "./approval/queue";
 import type { AuditLog, CallRecord, ReviewRecord, RuleRecord, SandboxBlock } from "./audit/log";
 import { brief } from "./audit/redact";
-import { BACKGROUND_TOOL, MOVE_AFTER_SECONDS } from "./background";
+import { BACKGROUND_TOOL, MOVE_GUIDELINE } from "./background";
 import { type CallShape, describeTarget, findMapping, readCall, resolveToolPath } from "./call";
 import { type LoadedConfig, saveRule } from "./config";
 import { protectedPaths } from "./protect";
@@ -894,9 +894,7 @@ export class Gate {
       );
     }
     if (sandbox.enabled && this.options.ownsBash() && this.movesSlowCommands(this.options.tools())) {
-      lines.push(
-        `A bash command that still runs after ${MOVE_AFTER_SECONDS} seconds, or after its timeout if that is shorter, is not stopped. It moves to the background as a ${BACKGROUND_TOOL} job, and you get a message when it ends.`,
-      );
+      lines.push(MOVE_GUIDELINE);
     }
     if (sandbox.enabled && this.options.ownsBash() && this.options.shared.mode !== "off") {
       const fs = this.filesystem();

@@ -299,9 +299,26 @@ test("a moved command can be stopped, and one that starts with sleep moves too",
   assert.ok(!existsSync(join(project, "late.txt")));
 });
 
+test("slow commands in a codemode script move too, and the script gets the job", async () => {
+  const code = `
+    const slow = (n) => tools.bash({ command: "echo start" + n + "; sleep 3; echo end" + n, timeout: 1 });
+    text(await Promise.all([slow(1), slow(2)]));`;
+  const { results } = await run([{ tool: "codemode", args: { code } }], {
+    config: { rules: { tools: { allow: ["bg_*"] } } },
+    settings: { packages: [ROOT, BACKGROUND], defaultTools: ["+codemode"] },
+  });
+  assert.match(results[0], /Script completed[\s\S]*Started bg1[\s\S]*Started bg2/);
+  assert.match(jobReports().join("\n"), /end1[\s\S]*end2/);
+});
+
 test("without a rule for bg_run, a timeout stops the command", async () => {
-  const { results } = await run([bash("echo one; sleep 3", { timeout: 1 })], { settings: { packages: [ROOT, BACKGROUND] } });
+  const promised = () => JSON.stringify(model.agentRequests.at(-1).messages[0]).includes("as if started with bg_run");
+  const settings = { packages: [ROOT, BACKGROUND] };
+  const { results } = await run([bash("echo one; sleep 3", { timeout: 1 })], { settings });
   assert.match(results[0], /timed out after 1 seconds/);
+  assert.ok(!promised());
+  await run([], { settings, config: { rules: { tools: { allow: ["bg_run"] } } } });
+  assert.ok(promised());
 });
 
 test("a failing reviewer never allows, and a broken config asks for everything", async () => {

@@ -174,7 +174,7 @@ A tool with a mapped `command` gets a sandboxed command line. A tool that seems 
 
 Tools that run their commands through Pi's `bash`, such as [pi-background](https://github.com/Pringled/pi-extensions/tree/main/packages/pi-background), need no mapping. Allow the tool itself (`"tools": { "allow": ["bg_run"] }`), and its commands are checked and sandboxed as `bash` calls.
 
-With that rule, slow `bash` commands also move to the background, as pi-background does for Pi's own `bash`. A command that still runs after 2 minutes, or after its timeout if that is shorter, becomes a `bg_run` job. It keeps its sandbox and isn't reviewed again. pi-background's `ctrl+b` doesn't work here.
+With that rule, slow `bash` commands also move to the background, as pi-background does for Pi's own `bash`. A command that still runs after 2 minutes, or after its timeout if that is shorter, becomes a `bg_run` job. It keeps its sandbox and isn't reviewed again. A codemode script gets the message about the job instead of the output. pi-background's `ctrl+b` doesn't work here.
 
 An MCP server or an extension is a program of its own, and the sandbox covers only the commands it hands over. To confine a whole MCP server, start it with sandbox-runtime's `srt` command.
 

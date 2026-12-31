@@ -11,7 +11,9 @@ import type { BashOperations, ExtensionToolContext } from "@earendil-works/pi-co
 
 export const BACKGROUND_TOOL = "bg_run";
 /** As in pi-background. A shorter timeout of the call's own comes first. */
-export const MOVE_AFTER_SECONDS = 120;
+const MOVE_AFTER_SECONDS = 120;
+/** What pi-background tells the agent about Pi's own bash, word for word. */
+export const MOVE_GUIDELINE = `A bash command still running after ${MOVE_AFTER_SECONDS} seconds, or after its timeout if that is shorter, moves to the background on its own, as if started with ${BACKGROUND_TOOL}, and you get its job id instead of its output; it is not stopped. Still start a command you expect to take that long with ${BACKGROUND_TOOL}, so you choose wake_on and the turn isn't held up first.`;
 /** How long the job may take to make its bash call. The command keeps running meanwhile. */
 const PICKUP_MS = 10_000;
 /** Output from before the move that the job's log gets. */
@@ -35,6 +37,8 @@ export class Background<T> {
   private readonly offers = new Map<string, Handover<T> & { pickedUp(): void }>();
   /** Calls whose offer is over, whether a job took it or not. */
   private readonly closed = new Set<string>();
+  /** The ids of all `bg_run` calls. */
+  private readonly jobs = new Set<string>();
   /** By the id of the job's bash call. */
   private readonly taken = new Map<string, Handover<T>>();
 
@@ -44,9 +48,10 @@ export class Background<T> {
    * comes too late has to be blocked, because it would run the command again.
    */
   claim(toolName: string, toolCallId: string): "taken" | "late" | undefined {
+    if (toolName === BACKGROUND_TOOL) this.jobs.add(toolCallId);
     if (toolName !== "bash") return undefined;
-    // Pi names a nested call `<parent id>/<n>`. The job's bash call is two levels down.
-    const from = toolCallId.split("/").slice(0, -2).join("/");
+    // The job's bash call is two levels down.
+    const from = parentOf(parentOf(toolCallId));
     if (this.closed.has(from)) return "late";
     const offer = this.offers.get(from);
     if (!offer) return undefined;
@@ -54,6 +59,11 @@ export class Background<T> {
     this.taken.set(toolCallId, offer);
     offer.pickedUp();
     return "taken";
+  }
+
+  /** Whether a job made this bash call, so that it is in the background already. */
+  isJob(toolCallId: string): boolean {
+    return this.jobs.has(parentOf(toolCallId));
   }
 
   /** What a claimed call goes on with. */
@@ -190,6 +200,11 @@ export class Background<T> {
     }
     return (await job).text;
   }
+}
+
+/** Pi names a nested call `<parent id>/<n>`. */
+function parentOf(toolCallId: string): string {
+  return toolCallId.slice(0, Math.max(0, toolCallId.lastIndexOf("/")));
 }
 
 /**
