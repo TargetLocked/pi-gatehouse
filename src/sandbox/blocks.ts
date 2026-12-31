@@ -118,7 +118,7 @@ export function isRelevant(block: SandboxBlock, outcome: Pick<CommandOutcome, "f
   return outcome.failed || outcome.output.includes(block.value.replace(/\/$/, "")) || /read-only file system|not permitted/i.test(outcome.output);
 }
 
-export function explainBlocks(blocks: SandboxBlock[]): string {
+export function explainBlocks(blocks: SandboxBlock[], canAsk = true): string {
   const lines = blocks.slice(0, 8).map((block) => {
     if (block.fixed) return `- ${block.kind === "host" ? "the host" : "writing to"} ${block.value}: ${block.fixed}`;
     switch (block.kind) {
@@ -136,7 +136,7 @@ export function explainBlocks(blocks: SandboxBlock[]): string {
   return [
     "[gatehouse] The sandbox blocked part of this command:",
     ...lines,
-    "Find another way that stays inside the sandbox. If the task cannot be done without it, tell the user which permission you need and why, and wait. Do not try to get around the sandbox.",
+    `Find another way that stays inside the sandbox. If the task cannot be done without it, ${canAsk ? "tell the user which permission you need and why, and wait" : "carry on with the rest, and list at the end which permission you needed and why"}. Do not try to get around the sandbox.`,
   ].join("\n");
 }
 

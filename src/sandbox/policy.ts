@@ -31,9 +31,6 @@ export interface FilesystemPolicy {
   createFolders: string[];
   /** Other open places that don't exist yet, which Linux therefore leaves closed. */
   missing: PathPattern[];
-  /** The same in words, for the reviewer and for messages. */
-  writable: string[];
-  unreadable: string[];
   /** Rules the sandbox applies only in part, with the reason. */
   notes: string[];
   /** Rules that would be weaker inside the sandbox than you wrote them. */
@@ -57,8 +54,6 @@ export function translatePolicy(policy: Policy, options: TranslateOptions): File
     patterns: { unreadable: [], readable: [], writable: [], unwritable: [] },
     createFolders: [],
     missing: [],
-    writable: [],
-    unreadable: [],
     notes: [],
     errors: [],
   };
@@ -78,7 +73,6 @@ function translateReads(policy: Policy, options: TranslateOptions, result: Files
     }
     result.denyRead.push(...toEntries(pattern, options, policy.context.cwd));
     result.patterns.unreadable.push(pattern);
-    result.unreadable.push(`${pattern.source} (${action})`);
     if (pattern.anywhere && options.platform === "linux") {
       result.notes.push(
         `read "${pattern.source}": bash is only kept from matching files that are under the project when the command starts`,
@@ -128,7 +122,6 @@ function translateWrites(policy: Policy, options: TranslateOptions, result: File
   for (const pattern of openRoots) {
     result.allowWrite.push(...toEntries(pattern, options, policy.context.cwd));
     result.patterns.writable.push(pattern);
-    result.writable.push(pattern.source);
   }
   for (const { pattern, action } of openRules) {
     if (action === "auto" && openRoots.some((root) => coversPattern(root, pattern))) continue;
@@ -151,7 +144,6 @@ function translateWrites(policy: Policy, options: TranslateOptions, result: File
     }
     result.allowWrite.push(...toEntries(pattern, options, policy.context.cwd));
     result.patterns.writable.push(pattern);
-    result.writable.push(pattern.source);
   }
   const extra = (options.closedPaths ?? []).map((path) => parsePathPattern(path, policy.context));
   for (const pattern of [...policy.protectedPaths, ...extra]) {
