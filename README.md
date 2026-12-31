@@ -121,7 +121,7 @@ Some commands work in no sandbox, such as `docker`. The agent can ask to run one
 Things to know:
 
 - Commands get their own temp folder as `$TMPDIR`. The shared `/tmp` is closed for writing, because Pi keeps compiled extension code there.
-- A process left in the background ends with its command.
+- A process left in the background ends with its command. For long commands, see [pi-background](#other-tools).
 - Commands can't write `.git/hooks`, `.git/config` and shell startup files, because those run code later. `git push -u` therefore pushes but doesn't save the upstream. Set `"runtime": { "allowGitConfig": true }` to open the git config.
 - On Linux, names such as `.bashrc` and `.vscode` that don't exist in the project show up as empty placeholders while a command runs. Git is told to ignore them. Tools that copy or pack the whole folder may stumble over them.
 - Reads are open except for what your rules close. Environment variables are visible to commands.
@@ -173,6 +173,8 @@ If a job will need something that asks, allow it before you leave. The mode last
 A tool with a mapped `command` gets a sandboxed command line. A tool that seems to take a shell command and isn't mapped asks you each time.
 
 Tools that run their commands through Pi's `bash`, such as [pi-background](https://github.com/Pringled/pi-extensions/tree/main/packages/pi-background), need no mapping. Allow the tool itself (`"tools": { "allow": ["bg_run"] }`), and its commands are checked and sandboxed as `bash` calls.
+
+With that rule, slow `bash` commands also move to the background, as pi-background does for Pi's own `bash`. A command that still runs after 2 minutes, or after its timeout if that is shorter, becomes a `bg_run` job. It keeps its sandbox and isn't reviewed again. pi-background's `ctrl+b` doesn't work here.
 
 An MCP server or an extension is a program of its own, and the sandbox covers only the commands it hands over. To confine a whole MCP server, start it with sandbox-runtime's `srt` command.
 

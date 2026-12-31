@@ -8,10 +8,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createWorkspace, runPi, startModel } from "./harness.mjs";
+import { createWorkspace, ROOT, runPi, startModel } from "./harness.mjs";
 
 const fixture = (name) => fileURLToPath(new URL(`fixtures/${name}`, import.meta.url));
 const TOOLS = fixture("tools.ts");
+const BACKGROUND = join(ROOT, "node_modules/pi-background");
 const bash = (command, more = {}) => ({ tool: "bash", args: { command, ...more } });
 const filter = process.argv[2] ?? "";
 const model = await startModel();
@@ -260,6 +261,47 @@ test("Pi refuses to start a script with two bash tools", async () => {
   const result = await runPi(model, space, [bash("echo x")], { extensions: [fixture("other-bash.ts")] });
   assert.equal(result.code, 1);
   assert.match(result.output, /Tool "bash" conflicts/);
+});
+
+/** What pi-background told the agent about jobs that ended. */
+const jobReports = () =>
+  model.agentRequests
+    .at(-1)
+    .messages.filter(({ role }) => role === "user")
+    .map(({ content }) => (typeof content === "string" ? content : content.map(({ text }) => text).join("")))
+    .filter((text) => text.startsWith("Background job"));
+
+test("a slow command becomes a pi-background job and keeps its sandbox", async () => {
+  const outside = join(homedir(), `.gatehouse-e2e-${process.pid}`);
+  const config = { rules: { tools: { allow: ["bg_*"] } } };
+  const slow = [bash(`echo one; echo run >> runs.txt; sleep 3; echo out > ${outside}; echo two`, { timeout: 1 })];
+  for (const packages of [[ROOT, BACKGROUND], [BACKGROUND, ROOT]]) {
+    const { results, decisions, sandbox, reviews, project } = await run(slow, { config, settings: { packages } });
+    assert.match(results[0], /^Still running after 1 seconds, so it moved to the background\. Started bg1.*\nOutput so far:\none$/s);
+    const [report] = jobReports();
+    assert.match(report, /exit 0/);
+    assert.match(report, /\none\n.*\ntwo$/s);
+    assert.equal(readFileSync(join(project, "runs.txt"), "utf8"), "run\n");
+    assert.ok(!existsSync(outside));
+    assert.deepEqual(sandbox[0].blocks, [{ kind: "write", value: outside, certain: true }]);
+    assert.deepEqual(decisions.map(({ tool }) => tool), ["bash", "bg_run"]);
+    assert.equal(reviews.length, 1);
+  }
+});
+
+test("a moved command can be stopped, and one that starts with sleep moves too", async () => {
+  const { results, project } = await run(
+    [bash("sleep 3; echo late > late.txt", { timeout: 1 }), { tool: "bg_kill", args: { id: "bg1" } }, bash("sleep 4")],
+    { config: { rules: { tools: { allow: ["bg_*"] } } }, settings: { packages: [ROOT, BACKGROUND] } },
+  );
+  assert.match(results[0], /Started bg1/);
+  assert.match(results[1], /Stopping bg1/);
+  assert.ok(!existsSync(join(project, "late.txt")));
+});
+
+test("without a rule for bg_run, a timeout stops the command", async () => {
+  const { results } = await run([bash("echo one; sleep 3", { timeout: 1 })], { settings: { packages: [ROOT, BACKGROUND] } });
+  assert.match(results[0], /timed out after 1 seconds/);
 });
 
 test("a failing reviewer never allows, and a broken config asks for everything", async () => {

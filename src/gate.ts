@@ -19,7 +19,8 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { PromptAnswer, PromptRequest, RuleOffer } from "./approval/queue";
 import type { AuditLog, CallRecord, ReviewRecord, RuleRecord, SandboxBlock } from "./audit/log";
 import { brief } from "./audit/redact";
-import { type CallShape, describeTarget, readCall, resolveToolPath } from "./call";
+import { BACKGROUND_TOOL, MOVE_AFTER_SECONDS } from "./background";
+import { type CallShape, describeTarget, findMapping, readCall, resolveToolPath } from "./call";
 import { type LoadedConfig, saveRule } from "./config";
 import { protectedPaths } from "./protect";
 import { CircuitBreaker } from "./reviewer/breaker";
@@ -447,6 +448,18 @@ export class Gate {
       );
     }
     return "direct";
+  }
+
+  /**
+   * Whether a slow bash command may become a `bg_run` job. Your rule for the
+   * tool turns this on. A mapped one runs its commands by itself, not through bash.
+   */
+  movesSlowCommands(tools: readonly { name: string }[]): boolean {
+    return (
+      tools.some(({ name }) => name === BACKGROUND_TOOL) &&
+      this.policy.tool(BACKGROUND_TOOL)?.action === "allow" &&
+      !findMapping(this.config.toolArguments, BACKGROUND_TOOL)?.command
+    );
   }
 
   decideHost(target: HostTarget): HostVerdict {
@@ -878,6 +891,11 @@ export class Gate {
     if (this.unattended) {
       lines.push(
         `The user is away and cannot answer. Whatever needs their approval is denied at once. ${CARRY_ON} Don't stop to ask a question: make the choice that is easiest to undo, and say so at the end.`,
+      );
+    }
+    if (sandbox.enabled && this.options.ownsBash() && this.movesSlowCommands(this.options.tools())) {
+      lines.push(
+        `A bash command that still runs after ${MOVE_AFTER_SECONDS} seconds, or after its timeout if that is shorter, is not stopped. It moves to the background as a ${BACKGROUND_TOOL} job, and you get a message when it ends.`,
       );
     }
     if (sandbox.enabled && this.options.ownsBash() && this.options.shared.mode !== "off") {
