@@ -95,6 +95,16 @@ describe("Policy", () => {
     expect(p.tool("codemode")?.action).toBe("allow");
   });
 
+  it("asks before a write to what later runs without gatehouse or speaks for you", () => {
+    const write = (p: Policy, path: string) => p.path("write", path).rule?.action;
+    for (const path of [".pi/agents/a.md", ".pi/workflows/a.js", ".pi/prompts/a.md", ".agents/agents/a.md", ".agents/workflows/a.js"]) {
+      expect(write(policy([]), `/work/app/${path}`)).toBe("ask");
+      expect(write(policy([rule("write", `./${path.split("/")[0]}`, "allow")]), `/work/app/${path}`)).toBe("allow");
+    }
+    expect(write(policy([]), "/work/app/.pi/skills/a/SKILL.md")).toBeUndefined();
+    expect(write(policy([]), "/work/app/.agents/skills/a/SKILL.md")).toBeUndefined();
+  });
+
   it("prefers the more specific rule, in any order", () => {
     const rules = [rule("read", "~", "deny"), rule("read", "~/notes", "allow"), rule("read", "~/notes/private", "ask")];
     for (const order of [rules, [...rules].reverse()]) {

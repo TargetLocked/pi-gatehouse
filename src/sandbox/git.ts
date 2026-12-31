@@ -26,6 +26,7 @@ const RUNTIME_PROTECTED = [
   ".vscode",
   ".idea",
   ".claude/commands",
+  ".claude/agents",
 ];
 
 /** The first part of each closed path in `cwd` that doesn't exist: where a placeholder will be. */
@@ -34,15 +35,17 @@ export function placeholders(cwd: string, closed: readonly string[]): string[] {
   for (const path of [...RUNTIME_PROTECTED.map((name) => join(cwd, name)), ...closed]) {
     const inside = relative(cwd, path);
     if (!inside || inside.startsWith("..") || inside.startsWith("/")) continue;
-    let current = cwd;
-    for (const segment of inside.split("/")) {
-      current = join(current, segment);
-      if (isPresent(current)) continue;
-      found.add(current);
-      break;
-    }
+    const missing = firstMissing(path);
+    if (missing) found.add(missing);
   }
   return [...found];
+}
+
+/** The first part of an absolute path that doesn't exist, if any. A closed path gets its placeholder there. */
+export function firstMissing(path: string): string | undefined {
+  if (isPresent(path)) return undefined;
+  const parent = dirname(path);
+  return parent === path ? path : (firstMissing(parent) ?? path);
 }
 
 /** The text of an ignore file: yours, then the placeholders. */

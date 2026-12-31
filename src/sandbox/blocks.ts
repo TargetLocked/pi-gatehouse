@@ -8,6 +8,7 @@ import { isAbsolute, resolve } from "node:path";
 
 import type { SandboxBlock } from "../audit/log";
 import { matchesPath, realPath } from "../rules/paths";
+import { firstMissing, placeholders } from "./git";
 import { canWrite, type FilesystemPolicy, isHidden } from "./policy";
 
 /** How the host callback starts its answer when a rule, or the lack of one, says no. */
@@ -19,6 +20,9 @@ const ALWAYS_PROTECTED =
 
 const MISSING =
   "a rule allows it, but the sandbox can only open what exists already. Create the file with the write tool first";
+
+const NEW_FOLDER =
+  "commands cannot create this folder, because a part of it is closed. Create the file you need in it with the write tool, then commands can write there";
 
 const TEMP_FOLDERS = [...new Set(["/tmp", "/private/tmp", tmpdir(), realPath(tmpdir())])];
 
@@ -82,6 +86,11 @@ export function findBlocks(outcome: CommandOutcome): SandboxBlock[] {
       // `mkdir -p` tries every folder on the way, and those that exist lose nothing.
       if (inScratch || (operation.startsWith("mkdir") && existsSync(path))) continue;
       if (!fixed && canWrite(outcome.fs, path)) {
+        const folder = placeholderAround(path, outcome);
+        if (folder) {
+          add({ kind: "write", value: folder, certain: true, fixed: NEW_FOLDER });
+          continue;
+        }
         if (!outcome.failed || !outcome.fs.missing.some((p) => matchesPath(p, path)) || existsSync(path)) continue;
         add({ kind: "write", value: path, certain: true, fixed: MISSING });
         continue;
@@ -109,6 +118,16 @@ export function findBlocks(outcome: CommandOutcome): SandboxBlock[] {
 }
 
 /**
+ * On Linux a folder that doesn't exist yet and has a closed part stays closed
+ * as a whole, so `mkdir -p .agents/skills` fails because of `.agents/agents`.
+ */
+function placeholderAround(path: string, { cwd, failed, output, fs }: CommandOutcome): string | undefined {
+  if (process.platform !== "linux" || existsSync(path) || !(failed || /read-only file system/i.test(output))) return undefined;
+  const closed = fs.denyWrite.flatMap((entry) => (typeof entry === "string" ? [] : [entry.path]));
+  return [...placeholders(cwd, []), ...closed.map(firstMissing)].find((folder) => folder !== undefined && isInside(path, folder));
+}
+
+/**
  * Whether a block is worth telling the agent about. Programs often try places
  * they don't need, such as Python writing its bytecode cache, and carry on.
  */
@@ -118,7 +137,7 @@ export function isRelevant(block: SandboxBlock, outcome: Pick<CommandOutcome, "f
   return outcome.failed || outcome.output.includes(block.value.replace(/\/$/, "")) || /read-only file system|not permitted/i.test(outcome.output);
 }
 
-export function explainBlocks(blocks: SandboxBlock[]): string {
+export function explainBlocks(blocks: SandboxBlock[], canAsk = true): string {
   const lines = blocks.slice(0, 8).map((block) => {
     if (block.fixed) return `- ${block.kind === "host" ? "the host" : "writing to"} ${block.value}: ${block.fixed}`;
     switch (block.kind) {
@@ -136,7 +155,7 @@ export function explainBlocks(blocks: SandboxBlock[]): string {
   return [
     "[gatehouse] The sandbox blocked part of this command:",
     ...lines,
-    "Find another way that stays inside the sandbox. If the task cannot be done without it, tell the user which permission you need and why, and wait. Do not try to get around the sandbox.",
+    `Find another way that stays inside the sandbox. If the task cannot be done without it, ${canAsk ? "tell the user which permission you need and why, and wait" : "carry on with the rest, and list at the end which permission you needed and why"}. Do not try to get around the sandbox.`,
   ].join("\n");
 }
 

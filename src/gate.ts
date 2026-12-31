@@ -126,8 +126,9 @@ const DECIDED_BY: Partial<Record<DecisionSource, DecisionRecord["by"]>> = {
   unanswered: "nobody",
 };
 const AFTER_DENIAL = "approved after a denial";
-const NO_WORKAROUND =
-  "Do not try to reach the same effect another way. If the task needs this, explain to the user what you want to do and why, and let them decide.";
+const SAME_EFFECT =
+  "Don't reach the same effect through another command, tool or script. You may continue with a clearly safer approach that avoids it.";
+const ASK_USER = "If there is none, tell the user what you need and why, and let them decide.";
 const CARRY_ON = "Continue with what does not need this call, and list at the end what was denied and why you wanted it.";
 const STOP = "Too many calls were denied in a row. Stop here and report what is blocked.";
 
@@ -277,7 +278,7 @@ export class Gate {
         decision: "deny",
         source: "rule",
         reason: opinion.why,
-        message: `Denied by the user's permission rules: ${opinion.why}. ${NO_WORKAROUND}`,
+        message: `Denied by the user's permission rules: ${opinion.why}. ${this.afterDenial()}`,
         opinions,
       };
     }
@@ -326,7 +327,7 @@ export class Gate {
       reason: rationale,
       message: [
         `Denied by the automatic review (${riskLevel} risk): ${rationale}`,
-        stop ? STOP : this.unattended ? `Do not try to reach the same effect another way. ${CARRY_ON}` : NO_WORKAROUND,
+        stop ? STOP : this.afterDenial(),
       ].join("\n"),
       ...(stop ? { terminate: true } : {}),
       opinions,
@@ -489,7 +490,7 @@ export class Gate {
       blocks,
     });
     const relevant = blocks.filter((block) => isRelevant(block, result));
-    return relevant.length ? explainBlocks(relevant) : undefined;
+    return relevant.length ? explainBlocks(relevant, this.cannotAsk() === undefined) : undefined;
   }
 
   // ── The reviewer ─────────────────────────────────────────────────────────
@@ -619,6 +620,11 @@ export class Gate {
     return undefined;
   }
 
+  /** What the agent may do after a denial. */
+  private afterDenial(): string {
+    return `${SAME_EFFECT} ${this.cannotAsk() === undefined ? ASK_USER : CARRY_ON}`;
+  }
+
   private async askUser(
     call: Call,
     tool: ToolInfo | undefined,
@@ -689,7 +695,7 @@ export class Gate {
         reason: answer.note ?? "you said no",
         message: answer.note
           ? `The user denied this call and said: ${answer.note}`
-          : `The user denied this call. ${NO_WORKAROUND}`,
+          : `The user denied this call. ${this.afterDenial()}`,
         opinions,
         review,
         manual,
@@ -869,32 +875,55 @@ export class Gate {
     return { reviewer: review, sandbox };
   }
 
-  /** What the agent should know up front, so it doesn't run into the limits one by one. */
-  describeLimits(): string {
-    const { sandbox } = this.config;
-    const lines = [
-      "The gatehouse extension checks every tool call against the user's rules, and an automatic reviewer or the user decides the rest. A denial is final: don't retry the same thing another way.",
+  /**
+   * What the agent should know up front. It names no paths or hosts: a blocked
+   * command says what it needs, and the prompt stays the same when a rule changes.
+   */
+  async describeLimits(): Promise<string> {
+    if (this.options.shared.mode === "off") return "";
+    const canAsk = this.cannotAsk() === undefined;
+    const parts = [
+      "The gatehouse extension checks tool calls against the user's rules. Where they don't settle it, an automatic reviewer or the user decides.",
+      [
+        "When a call is denied permission, the denial covers the effect of the call, not just its wording.",
+        this.afterDenial(),
+        ...(canAsk ? ["Repeat a denied call only after the user allows it."] : []),
+      ].join(" "),
     ];
     if (this.unattended) {
-      lines.push(
-        `The user is away and cannot answer. Whatever needs their approval is denied at once. ${CARRY_ON} Don't stop to ask a question: make the choice that is easiest to undo, and say so at the end.`,
+      parts.push(
+        "The user is away and cannot answer. Whatever needs their approval is denied at once. Don't stop to ask a question: make the choice that is easiest to undo, and say so at the end.",
       );
+    } else if (!canAsk) {
+      parts.push("Nobody can answer questions in this session. Whatever needs the user's approval is denied at once.");
     }
-    if (sandbox.enabled && this.options.ownsBash() && this.options.shared.mode !== "off") {
-      const fs = this.filesystem();
-      const hosts = this.policy.allowedHosts();
-      lines.push(
-        "bash commands run in a sandbox:",
-        `- They can write only to ${fs.writable.join(", ")} and to the temp folder $TMPDIR, not to /tmp.`,
-        `- They can reach ${hosts.length ? `only these hosts: ${hosts.join(", ")}` : "no network hosts"}.`,
-        ...(fs.unreadable.length ? [`- They cannot read ${fs.unreadable.map((p) => p.replace(/ \(\w+\)$/, "")).join(", ")}.`] : []),
-        `- When the task needs more, tell the user ${this.unattended ? "at the end " : ""}which host or path and why. They can allow it with /gatehouse allow.`,
-        ...(sandbox.unsandboxed === "deny" || (this.unattended && sandbox.unsandboxed === "ask")
-          ? []
-          : ["- Only for a command that cannot work in any sandbox, set unsandboxed: true with a justification. The user usually has to approve it."]),
-      );
+    if (await this.sandboxWorks()) {
+      const { unsandboxed } = this.config.sandbox;
+      const lines = [
+        "bash commands run in a sandbox that blocks some files and hosts. Put temporary files in $TMPDIR, not in /tmp.",
+        `- Just try what the task needs. If the sandbox blocks it, look for a way that works inside the sandbox. If there is none, tell the user ${canAsk ? "" : "at the end "}which host or path you need and why. They can open most of them with /gatehouse allow.`,
+      ];
+      if (process.platform === "linux") {
+        lines.push(
+          "- While a command runs, the project holds placeholders for blocked files that don't exist: character devices such as .bashrc, .vscode or .mcp.json. Ignore them, they are gone when the command ends. A file that a rule hides looks the same, and a hidden folder looks empty.",
+        );
+      }
+      if (unsandboxed !== "deny" && (canAsk || unsandboxed !== "ask")) {
+        lines.push(
+          "- Set unsandboxed: true, with a justification, only for a command that cannot work in any sandbox. It needs separate approval.",
+        );
+      }
+      parts.push(lines.join("\n"));
     }
-    return lines.join("\n");
+    return parts.join("\n\n");
+  }
+
+  /** Whether bash commands run in the sandbox now. */
+  private async sandboxWorks(): Promise<boolean> {
+    const { sandbox } = this.config;
+    if (!sandbox.enabled || !this.options.ownsBash()) return false;
+    const { state } = await this.options.shared.sandbox.start(sandbox.runtime);
+    return state === "ready" && this.filesystem().errors.length === 0;
   }
 
   /** Why a rule cannot be added, or would change nothing. */

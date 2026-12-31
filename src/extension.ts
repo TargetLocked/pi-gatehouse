@@ -134,8 +134,8 @@ export function createGatehouse(pi: ExtensionAPI, options: ExtensionOptions): vo
     shared = undefined;
   });
 
-  pi.on("before_agent_start", (event, ctx) => {
-    event.systemPromptOptions.sections.gatehouse = open(ctx).describeLimits();
+  pi.on("before_agent_start", async (event, ctx) => {
+    event.systemPromptOptions.sections.gatehouse = await open(ctx).describeLimits();
     return undefined;
   });
 

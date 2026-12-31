@@ -185,13 +185,34 @@ describe("who decides", () => {
     expect(t.prompts).toHaveLength(1);
   });
 
-  it("tells the agent that nobody is there in unattended mode", () => {
+  it("tells the agent only what holds in this session", async () => {
     const { gate, shared } = setup();
-    expect(gate.describeLimits()).toMatch(/unsandboxed: true/);
-    expect(gate.describeLimits()).not.toMatch(/away/);
+    const normal = await gate.describeLimits();
+    expect(normal).toMatch(/tell the user what you need and why, and let them decide/);
+    expect(normal).toMatch(/unsandboxed: true/);
+    expect(normal).not.toMatch(/away|Nobody/);
     shared.mode = "unattended";
-    expect(gate.describeLimits()).toMatch(/The user is away/);
-    expect(gate.describeLimits()).not.toMatch(/unsandboxed: true/);
+    const unattended = await gate.describeLimits();
+    expect(unattended).toMatch(/The user is away/);
+    expect(unattended).toMatch(/list at the end what was denied/);
+    expect(unattended).not.toMatch(/unsandboxed: true|let them decide/);
+    shared.mode = "off";
+    expect(await gate.describeLimits()).toBe("");
+
+    const alone = await setup({ role: "detached" }).gate.describeLimits();
+    expect(alone).toMatch(/Nobody can answer/);
+    expect(alone).not.toMatch(/unsandboxed: true|let them decide|away/);
+    const broken = await setup({ sandbox: { state: "unavailable", reason: "x" } }).gate.describeLimits();
+    expect(broken).toMatch(/denied permission/);
+    expect(broken).not.toMatch(/sandbox/);
+  });
+
+  it("keeps the agent's text the same when a rule changes", async () => {
+    const { gate } = setup();
+    const before = await gate.describeLimits();
+    gate.addRule({ surface: "hosts", pattern: "example.com" }, "allow", false);
+    gate.addRule({ surface: "read", pattern: "~/.ssh" }, "deny", false);
+    expect(await gate.describeLimits()).toBe(before);
   });
 
   it("keeps an unattended job going until twenty calls in a row are denied", async () => {
