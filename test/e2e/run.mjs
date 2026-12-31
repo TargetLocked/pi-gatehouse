@@ -2,7 +2,7 @@
 // Usage: npm run e2e [-- <part of a test's name>]
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -116,6 +116,22 @@ test("a command cannot plant an agent, a workflow or a prompt template", async (
   for (const path of [".pi/skills/x.md", ".agents/skills/x.md"]) assert.ok(existsSync(join(project, path)), path);
   assert.match(results[0], /\/gatehouse allow write \S+\.pi\/agents\/x\.md/);
   assert.deepEqual(sources(decisions), ["allow auto", "deny unanswered"]);
+});
+
+test("a missing folder with a closed part is explained, also outside the project", async () => {
+  if (process.platform !== "linux") return;
+  const outside = join(homedir(), `.gatehouse-e2e-${process.pid}`);
+  mkdirSync(outside);
+  try {
+    const { results } = await run([bash("mkdir -p data/open"), bash(`mkdir -p ${outside}/new/open`), bash("mkdir -p .claude/skills")], {
+      config: { rules: { write: { allow: [`${outside}/`], deny: ["./data/closed", `${outside}/new/closed`] } } },
+    });
+    for (const [i, folder] of ["/data", `${outside}/new`, "/.claude"].entries()) {
+      assert.ok(results[i].includes(`${folder}: commands cannot create this folder`), results[i]);
+    }
+  } finally {
+    rmSync(outside, { recursive: true });
+  }
 });
 
 test("a command that cannot create .agents learns how to go on", async () => {

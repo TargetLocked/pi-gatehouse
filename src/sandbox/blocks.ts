@@ -8,7 +8,7 @@ import { isAbsolute, resolve } from "node:path";
 
 import type { SandboxBlock } from "../audit/log";
 import { matchesPath, realPath } from "../rules/paths";
-import { placeholders } from "./git";
+import { firstMissing, placeholders } from "./git";
 import { canWrite, type FilesystemPolicy, isHidden } from "./policy";
 
 /** How the host callback starts its answer when a rule, or the lack of one, says no. */
@@ -124,7 +124,7 @@ export function findBlocks(outcome: CommandOutcome): SandboxBlock[] {
 function placeholderAround(path: string, { cwd, failed, output, fs }: CommandOutcome): string | undefined {
   if (process.platform !== "linux" || existsSync(path) || !(failed || /read-only file system/i.test(output))) return undefined;
   const closed = fs.denyWrite.flatMap((entry) => (typeof entry === "string" ? [] : [entry.path]));
-  return placeholders(cwd, closed).find((folder) => isInside(path, folder));
+  return [...placeholders(cwd, []), ...closed.map(firstMissing)].find((folder) => folder !== undefined && isInside(path, folder));
 }
 
 /**
