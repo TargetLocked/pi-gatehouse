@@ -65,7 +65,7 @@ Links are followed: a link in the project that leads elsewhere is judged by wher
 Built-in rules, which yours replace:
 
 - Reading the project is allowed, and `.env` files in it go to the reviewer.
-- Writing to `.pi/agents`, `.pi/workflows` and `.pi/prompts` in the project asks you. Subagent extensions let an agent file or a workflow run without other extensions, so without gatehouse too, and the text of a prompt template counts as your own words for the reviewer.
+- Writing to `.pi/agents`, `.pi/workflows`, `.pi/prompts`, `.agents/agents` and `.agents/workflows` in the project asks you, and commands can't write there. Subagent extensions let an agent file or a workflow run without other extensions, so without gatehouse too, and the text of a prompt template counts as your own words for the reviewer.
 - `codemode` and `tool_search` are allowed, because the calls they lead to are checked one by one.
 
 There are no rules for command lines. A pattern can't catch every spelling of a command, so commands are left to the reviewer and the sandbox.

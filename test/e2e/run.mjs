@@ -107,14 +107,26 @@ test("the agent cannot change its own rules", async () => {
 });
 
 test("a command cannot plant an agent, a workflow or a prompt template", async () => {
-  const plant = "for f in agents/x.md workflows/x.js prompts/x.md skills/x.md; do mkdir -p .pi/${f%/*}; echo x > .pi/$f; done; true";
+  const plant = "for f in .pi/agents/x.md .pi/workflows/x.js .pi/prompts/x.md .pi/skills/x.md .agents/agents/x.md .agents/workflows/x.js .agents/skills/x.md; do mkdir -p ${f%/*}; echo x > $f; done; true";
   const { results, project, decisions } = await run([bash(plant), { tool: "write", args: { path: ".pi/agents/y.md", content: "y" } }], {
-    files: { ".pi/agents/mine.md": "mine" },
+    files: { ".pi/agents/mine.md": "mine", ".agents/skills/mine.md": "mine" },
   });
-  for (const path of ["agents/x.md", "workflows/x.js", "prompts/x.md", "agents/y.md"]) assert.ok(!existsSync(join(project, ".pi", path)), path);
-  assert.ok(existsSync(join(project, ".pi/skills/x.md")));
+  const closed = [".pi/agents/x.md", ".pi/workflows/x.js", ".pi/prompts/x.md", ".pi/agents/y.md", ".agents/agents/x.md", ".agents/workflows/x.js"];
+  for (const path of closed) assert.ok(!existsSync(join(project, path)), path);
+  for (const path of [".pi/skills/x.md", ".agents/skills/x.md"]) assert.ok(existsSync(join(project, path)), path);
   assert.match(results[0], /\/gatehouse allow write \S+\.pi\/agents\/x\.md/);
   assert.deepEqual(sources(decisions), ["allow auto", "deny unanswered"]);
+});
+
+test("a command that cannot create .agents learns how to go on", async () => {
+  const skill = (name) => `mkdir -p .agents/skills/${name} && echo x > .agents/skills/${name}/SKILL.md`;
+  const { results, project } = await run([
+    bash(skill("a")),
+    { tool: "write", args: { path: ".agents/skills/a/SKILL.md", content: "x" } },
+    bash(skill("b")),
+  ]);
+  if (process.platform === "linux") assert.match(results[0], /writing to \S+\/\.agents: commands cannot create this folder/);
+  assert.ok(existsSync(join(project, ".agents/skills/b/SKILL.md")), results[2]);
 });
 
 test("a command cannot touch the compiled extension code that Pi loads next", async () => {
@@ -138,7 +150,7 @@ test("git add -A and commit work in a project, a worktree and a subfolder", asyn
       bash("echo new > new.txt && git add -A && git commit -q -m new && git show --name-only --format= HEAD; git status --short"),
     ]);
     assert.match(results[0], /new\.txt/);
-    assert.doesNotMatch(results[0], /\.bashrc|\.vscode|\.pi|\.claude\/agents|fatal/);
+    assert.doesNotMatch(results[0], /\.bashrc|\.vscode|\.pi|\.agents|\.claude\/agents|fatal/);
   }
 });
 

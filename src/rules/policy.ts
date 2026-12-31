@@ -40,8 +40,8 @@ export const DEFAULT_RULES: Rule[] = [
   // What these say takes effect later, past the reviewer: subagent extensions
   // let an agent file or a workflow leave out extensions, gatehouse included,
   // and the text of a prompt template counts as the user's own words.
-  ...["agents", "workflows", "prompts"].map(
-    (name): Rule => ({ surface: "write", pattern: `./${CONFIG_DIR_NAME}/${name}`, action: "ask", origin: "default" }),
+  ...[`${CONFIG_DIR_NAME}/agents`, `${CONFIG_DIR_NAME}/workflows`, `${CONFIG_DIR_NAME}/prompts`, ".agents/agents", ".agents/workflows"].map(
+    (path): Rule => ({ surface: "write", pattern: `./${path}`, action: "ask", origin: "default" }),
   ),
 ];
 

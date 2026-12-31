@@ -8,6 +8,7 @@ import { isAbsolute, resolve } from "node:path";
 
 import type { SandboxBlock } from "../audit/log";
 import { matchesPath, realPath } from "../rules/paths";
+import { placeholders } from "./git";
 import { canWrite, type FilesystemPolicy, isHidden } from "./policy";
 
 /** How the host callback starts its answer when a rule, or the lack of one, says no. */
@@ -19,6 +20,9 @@ const ALWAYS_PROTECTED =
 
 const MISSING =
   "a rule allows it, but the sandbox can only open what exists already. Create the file with the write tool first";
+
+const NEW_FOLDER =
+  "commands cannot create this folder, because a part of it is closed. Create the file you need in it with the write tool, then commands can write there";
 
 const TEMP_FOLDERS = [...new Set(["/tmp", "/private/tmp", tmpdir(), realPath(tmpdir())])];
 
@@ -82,6 +86,11 @@ export function findBlocks(outcome: CommandOutcome): SandboxBlock[] {
       // `mkdir -p` tries every folder on the way, and those that exist lose nothing.
       if (inScratch || (operation.startsWith("mkdir") && existsSync(path))) continue;
       if (!fixed && canWrite(outcome.fs, path)) {
+        const folder = placeholderAround(path, outcome);
+        if (folder) {
+          add({ kind: "write", value: folder, certain: true, fixed: NEW_FOLDER });
+          continue;
+        }
         if (!outcome.failed || !outcome.fs.missing.some((p) => matchesPath(p, path)) || existsSync(path)) continue;
         add({ kind: "write", value: path, certain: true, fixed: MISSING });
         continue;
@@ -106,6 +115,16 @@ export function findBlocks(outcome: CommandOutcome): SandboxBlock[] {
     }
   }
   return [...blocks.values()];
+}
+
+/**
+ * On Linux a folder that doesn't exist yet and has a closed part stays closed
+ * as a whole, so `mkdir -p .agents/skills` fails because of `.agents/agents`.
+ */
+function placeholderAround(path: string, { cwd, failed, output, fs }: CommandOutcome): string | undefined {
+  if (process.platform !== "linux" || existsSync(path) || !(failed || /read-only file system/i.test(output))) return undefined;
+  const closed = fs.denyWrite.flatMap((entry) => (typeof entry === "string" ? [] : [entry.path]));
+  return placeholders(cwd, closed).find((folder) => isInside(path, folder));
 }
 
 /**
