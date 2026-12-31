@@ -8,6 +8,8 @@
  * - A project's own rules can only make the result stricter.
  */
 
+import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
+
 import { type Action, isStricter, type Rule, type Surface } from "../types";
 import {
   coversHost,
@@ -35,6 +37,12 @@ export const DEFAULT_RULES: Rule[] = [
   { surface: "read", pattern: "./**", action: "allow", origin: "default" },
   { surface: "read", pattern: "**/.env", action: "auto", origin: "default" },
   { surface: "read", pattern: "**/.env.*", action: "auto", origin: "default" },
+  // What these say takes effect later, past the reviewer: subagent extensions
+  // let an agent file or a workflow leave out extensions, gatehouse included,
+  // and the text of a prompt template counts as the user's own words.
+  ...["agents", "workflows", "prompts"].map(
+    (name): Rule => ({ surface: "write", pattern: `./${CONFIG_DIR_NAME}/${name}`, action: "ask", origin: "default" }),
+  ),
 ];
 
 const ORIGIN_RANK = { default: 0, global: 1, project: 1, session: 2, "built-in": 3 } as const;
@@ -127,13 +135,6 @@ export class Policy {
   /** Every rule for a path surface, for the sandbox to translate. */
   pathRules(surface: "read" | "write"): CompiledPathRule[] {
     return this.withSession(surface, this.paths[surface]);
-  }
-
-  /** The hosts commands can reach, as written in the rules. */
-  allowedHosts(): string[] {
-    return this.withSession("hosts", this.hosts)
-      .filter(({ rule }) => rule.action === "allow" && rule.origin !== "project")
-      .map(({ rule }) => rule.pattern);
   }
 
   /** What your deny rules cover, as written, for the reviewer. */

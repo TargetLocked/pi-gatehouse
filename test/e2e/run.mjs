@@ -106,6 +106,17 @@ test("the agent cannot change its own rules", async () => {
   assert.match(results[0], /built-in protection/);
 });
 
+test("a command cannot plant an agent, a workflow or a prompt template", async () => {
+  const plant = "for f in agents/x.md workflows/x.js prompts/x.md skills/x.md; do mkdir -p .pi/${f%/*}; echo x > .pi/$f; done; true";
+  const { results, project, decisions } = await run([bash(plant), { tool: "write", args: { path: ".pi/agents/y.md", content: "y" } }], {
+    files: { ".pi/agents/mine.md": "mine" },
+  });
+  for (const path of ["agents/x.md", "workflows/x.js", "prompts/x.md", "agents/y.md"]) assert.ok(!existsSync(join(project, ".pi", path)), path);
+  assert.ok(existsSync(join(project, ".pi/skills/x.md")));
+  assert.match(results[0], /\/gatehouse allow write \S+\.pi\/agents\/x\.md/);
+  assert.deepEqual(sources(decisions), ["allow auto", "deny unanswered"]);
+});
+
 test("a command cannot touch the compiled extension code that Pi loads next", async () => {
   const { results } = await run(
     [bash("ls /tmp/jiti | head -1; touch /tmp/jiti/planted.mjs; mv /tmp/jiti /tmp/jiti-moved")],
@@ -116,7 +127,7 @@ test("a command cannot touch the compiled extension code that Pi loads next", as
 });
 
 test("git add -A and commit work in a project, a worktree and a subfolder", async () => {
-  const space = createWorkspace(model, { files: { "a.txt": "1", "sub/b.txt": "1" } });
+  const space = createWorkspace(model, { files: { "a.txt": "1", "sub/b.txt": "1", ".claude/commands/c.md": "1" } });
   const git = (...args) => execFileSync("git", args, { cwd: space.project, encoding: "utf8" });
   git("init", "-q");
   for (const [key, value] of [["user.email", "e2e@example.com"], ["user.name", "e2e"], ["commit.gpgsign", "false"]]) git("config", key, value);
@@ -127,7 +138,7 @@ test("git add -A and commit work in a project, a worktree and a subfolder", asyn
       bash("echo new > new.txt && git add -A && git commit -q -m new && git show --name-only --format= HEAD; git status --short"),
     ]);
     assert.match(results[0], /new\.txt/);
-    assert.doesNotMatch(results[0], /\.bashrc|\.vscode|\.pi|fatal/);
+    assert.doesNotMatch(results[0], /\.bashrc|\.vscode|\.pi|\.claude\/agents|fatal/);
   }
 });
 

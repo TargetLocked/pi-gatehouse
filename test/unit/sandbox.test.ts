@@ -31,7 +31,7 @@ describe("translatePolicy", () => {
     const { fs, home, cwd } = translate([rule("read", "~/.ssh", "ask"), rule("write", "./dist", "ask")]);
     expect(isHidden(fs, join(home, ".ssh/id"))).toBe(true);
     expect(canWrite(fs, join(cwd, "dist/x"))).toBe(false);
-    expect(fs.denyWrite).toEqual([literal(join(cwd, "dist"))]);
+    expect(fs.denyWrite).toContainEqual(literal(join(cwd, "dist")));
   });
 
   it("keeps exceptions inside a hidden folder, and what is closed inside those", () => {
@@ -110,6 +110,7 @@ describe("the ignore file for git", () => {
     const paths = placeholders(app, [join(app, ".pi/extensions"), join(app, "made up/x"), join(root, "outside")]);
     expect(paths).toContain(join(app, ".pi/extensions"));
     expect(paths).not.toContain(join(app, ".vscode"));
+    expect(placeholders(folder({ ".claude/commands/x.md": "" }), [])).toContainEqual(expect.stringMatching(/\.claude\/agents$/));
     const lines = ignoreFile(app, paths, "*.log\n").split("\n");
     expect(lines[0]).toBe("*.log");
     expect(lines).toContain("/app/.bashrc");
