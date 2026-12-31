@@ -13,11 +13,22 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
+import { type Background, MovedToBackground } from "./background";
 import type { Gate } from "./gate";
 import type { FilesystemPolicy } from "./sandbox/policy";
 
+/** What is left to do for a command once it ends. */
+export interface BashCall {
+  id: string;
+  command: string;
+  /** Unset for a command that runs without the sandbox. */
+  fs?: FilesystemPolicy;
+  violations: string[];
+}
+
 export interface BashOptions {
   gate(ctx: ExtensionContext): Gate;
+  background: Background<BashCall>;
   /** Pi's `shellPath` and `shellCommandPrefix` settings. */
   shell(): { shellPath?: string; commandPrefix?: string };
 }
@@ -52,35 +63,46 @@ export function createGatedBash(options: BashOptions): ToolDefinition<typeof par
       const { command, timeout } = params;
       const gate = options.gate(ctx);
       const { shellPath, commandPrefix } = options.shell();
-      const run = (operations?: BashOperations) =>
-        createBashToolDefinition(ctx.cwd, { shellPath, commandPrefix, operations }).execute(
-          toolCallId,
-          { command, timeout },
-          signal,
-          onUpdate,
-          ctx,
-        );
-      if (gate.runMode(toolCallId, command) === "direct") return run();
 
-      const fs = gate.filesystem();
-      let violations: string[] = [];
-      const operations = sandboxed(gate, fs, shellPath, (lines) => {
-        violations = lines;
-      });
-      const report = (output: string, failed: boolean) =>
-        gate.reportBlocks(toolCallId, command, { output, failed, violations, fs });
+      /** Run a call to its end. For a job that took over a slow command, that is another call than the one it began in. */
+      const run = async (call: BashCall, operations: BashOperations | undefined): Promise<BashResult> => {
+        const report = (output: string, failed: boolean) =>
+          call.fs && gate.reportBlocks(call.id, call.command, { output, failed, violations: call.violations, fs: call.fs });
+        let result: BashResult;
+        try {
+          result = await createBashToolDefinition(ctx.cwd, { shellPath, commandPrefix, operations }).execute(
+            toolCallId,
+            { command, timeout },
+            signal,
+            onUpdate,
+            ctx,
+          );
+        } catch (error) {
+          if (error instanceof MovedToBackground) return { content: [{ type: "text", text: error.message }], details: undefined };
+          const message = error instanceof Error ? error.message : String(error);
+          const note = report(message, true);
+          throw note ? new Error(`${message}\n\n${note}`) : error;
+        }
+        const text = result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
+        const note = report(text, (result as { isError?: boolean }).isError === true);
+        return note ? withNote(result, note) : result;
+      };
 
-      let result: BashResult;
-      try {
-        result = await run(operations);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        const note = report(message, true);
-        throw note ? new Error(`${message}\n\n${note}`) : error;
+      const slow = options.background.take(toolCallId);
+      if (slow) return run(slow.call, slow.operations);
+
+      const call: BashCall = { id: toolCallId, command, violations: [] };
+      let operations: BashOperations | undefined;
+      if (gate.runMode(toolCallId, command) === "sandboxed") {
+        call.fs = gate.filesystem();
+        operations = sandboxed(gate, call.fs, shellPath, (lines) => {
+          call.violations = lines;
+        });
       }
-      const text = result.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
-      const note = report(text, (result as { isError?: boolean }).isError === true);
-      return note ? withNote(result, note) : result;
+      if (!options.background.isJob(toolCallId) && gate.movesSlowCommands(ctx.tools)) {
+        operations = options.background.movable(operations ?? createLocalBashOperations({ shellPath }), { toolCallId, command, call, ctx });
+      }
+      return run(call, operations);
     },
   };
 }

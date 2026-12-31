@@ -4,7 +4,8 @@ import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil
 
 import { createPresenter } from "./approval/dialog";
 import { AuditLog } from "./audit/log";
-import { createGatedBash, isGatedBash } from "./bash";
+import { Background } from "./background";
+import { type BashCall, createGatedBash, isGatedBash } from "./bash";
 import { registerCommands } from "./commands";
 import { auditFile, loadConfig } from "./config";
 import { Gate } from "./gate";
@@ -32,6 +33,7 @@ export function createGatehouse(pi: ExtensionAPI, options: ExtensionOptions): vo
   let gate: Gate | undefined;
   let shared: SharedState | undefined;
   let sessionId = "";
+  const background = new Background<BashCall>();
 
   const audit = new AuditLog(
     auditFile(agentDir),
@@ -90,6 +92,7 @@ export function createGatehouse(pi: ExtensionAPI, options: ExtensionOptions): vo
     pi.registerTool(
       createGatedBash({
         gate: open,
+        background,
         shell: () => {
           const { shellPath, shellCommandPrefix } = pi.getSettings();
           return { shellPath, commandPrefix: shellCommandPrefix };
@@ -145,7 +148,11 @@ export function createGatehouse(pi: ExtensionAPI, options: ExtensionOptions): vo
     return undefined;
   });
 
-  pi.on("tool_call", (event, ctx) => open(ctx).onToolCall(event, ctx.signal));
+  pi.on("tool_call", (event, ctx) => {
+    const claim = background.claim(event.toolName, event.toolCallId);
+    if (claim === "late") return { block: true, reason: "The command is still running in the call that started it." };
+    return claim === "taken" ? undefined : open(ctx).onToolCall(event, ctx.signal);
+  });
 
   pi.on("tool_result", async (event, ctx) => {
     const opened = open(ctx);
@@ -168,6 +175,7 @@ export function createGatehouse(pi: ExtensionAPI, options: ExtensionOptions): vo
   });
 
   pi.on("tool_execution_end", (event) => {
+    background.ended(event.toolCallId);
     gate?.endCall(event.toolCallId);
   });
 

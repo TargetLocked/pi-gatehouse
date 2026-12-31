@@ -108,7 +108,7 @@ export function readCall(
 }
 
 /** The most specific mapping whose name pattern matches the tool. */
-function findMapping(mappings: Record<string, ToolArguments>, name: string): ToolArguments | undefined {
+export function findMapping(mappings: Record<string, ToolArguments>, name: string): ToolArguments | undefined {
   const matching = Object.keys(mappings).filter((pattern) => matchesSegment(pattern, name));
   const best = matching.find((pattern) => matching.every((other) => coversSegment(other, pattern))) ?? matching[0];
   return best === undefined ? undefined : mappings[best];
