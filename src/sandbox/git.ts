@@ -26,6 +26,7 @@ const RUNTIME_PROTECTED = [
   ".vscode",
   ".idea",
   ".claude/commands",
+  ".claude/agents",
 ];
 
 /** The first part of each closed path in `cwd` that doesn't exist: where a placeholder will be. */
